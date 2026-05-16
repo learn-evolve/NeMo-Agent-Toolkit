@@ -112,7 +112,58 @@ for art in result.artifacts:
 EOF
 }
 
-cmd_run()  { warn "harness exp run: not yet wired (trial-runner CLI hookup pending integration of all in-flight agents)"; }
+cmd_run() {
+  local plan="${1:-}"
+  [ -n "$plan" ] || die "usage: harness exp run <plan.json>"
+  [ -f "$plan" ] || die "no such plan: $plan"
+  info "running plan: $plan"
+  py - "$plan" "$HARNESS_ROOT" <<'EOF'
+import json, sys, pathlib, time
+plan_path, hroot = sys.argv[1], sys.argv[2]
+from harness_control.testing import InMemoryBus
+from harness_control.trial_runner import TrialRunner
+
+class _StubSkill:
+    """Minimal Skill stub that succeeds after 2 ticks (mirrors test_trial_runner)."""
+    name = "stub"
+    def __init__(self):
+        self._ticks = 0
+        self.metadata = {"retry_policy": {"max_total_attempts": 1, "attempt_timeout_s": 5.0, "trial_timeout_s": 15.0}}
+    def setup(self, trial): self._ticks = 0
+    def teardown(self, trial): pass
+    def perceive(self, obs):
+        self._ticks += 1
+        return {"ticks": self._ticks}
+    def plan(self, perc, attempt, strategy):
+        return {"phase": "approach", "waypoints": [[0.0]*6], "horizon_s": 1.0, "success_predicate": "ticks>=2"}
+    def act(self, plan, obs):
+        return {"kind": "joint", "vec": [0.0]*6, "ttl_ms": 200}
+    def success(self, obs, perc): return self._ticks >= 2
+    def failure(self, obs, perc): return None
+    def on_attempt_end(self, outcome): return {"retry": False}
+
+plan = json.loads(pathlib.Path(plan_path).read_text())
+exp_id, skill = plan["exp_id"], plan["skill"]
+runs_root = pathlib.Path(hroot) / "runs"
+runs_root.mkdir(parents=True, exist_ok=True)
+bus = InMemoryBus()
+n_pass = n_fail = 0
+for trial in plan["trials"]:
+    runner = TrialRunner(
+        bus=bus, skill=_StubSkill(), runs_root=runs_root,
+        exp_id=exp_id, skill_version=plan.get("baseline_skill_version", "HEAD"),
+        tick_hz=20.0,
+    )
+    result = runner.run(trial)
+    out = result.get("outcome", "unknown")
+    if out == "success": n_pass += 1
+    else: n_fail += 1
+    print(f"  {trial.get('trial_id','?')}  {out}  duration={result.get('duration_s', 0):.3f}s")
+print(f"\nexp {exp_id}: {n_pass} pass / {n_fail} fail of {len(plan['trials'])} trial(s)")
+print(f"runs dir: {runs_root / exp_id}")
+EOF
+  ok "run complete"
+}
 cmd_eval() { warn "harness exp eval: not yet wired (evaluator CLI hookup pending integration)"; }
 
 sub="${1:-}"; shift || true

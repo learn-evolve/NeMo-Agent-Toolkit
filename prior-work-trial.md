@@ -1,59 +1,35 @@
 # prior-work-trial.md
 
-## What's wrong
+## Status: RESOLVED (2026-05-16)
 
-The trial runner, fake sensors/robot, and episode writer assumed an `InMemoryBus` interface that exposes `bus.published` for inspection (a list of every published `(channel, payload)` tuple). Spine's `InMemoryBus` does not currently expose that. Plus a few channel-name mismatches.
-
-## Specific bugs
-
-### T1 — `bus.published` not on Spine's `InMemoryBus`
-- **Where:** `test_trial_runner.py:155`, `test_fakes.py:50–51`
-- **Failure:** `AttributeError: 'InMemoryBus' object has no attribute 'published'.`
-- **Fix:** the Spine agent will add it (see `prior-work-spine.md` S1). Rebase onto Spine after their commit lands; verify tests pass.
-
-### T2 — channel-name reference for the image stream
-- **Where:** `sensors_fake.py:140` publishes to `f"{OBS_IMAGE_PREFIX}.{cam}"` with `cam ∈ {cam_1, cam_2}`.
-- **Status:** `OBS_IMAGE_PREFIX = "obs.image"` was added to `channels.py` during integration. Channel names match Spine's `OBS_IMAGE_CAM_1 = "obs.image.cam_1"`. No code change needed.
-- **Validate:** assert that `f"{OBS_IMAGE_PREFIX}.cam_1" == OBS_IMAGE_CAM_1` somewhere in the tests.
-
-### T3 — `test_trial_runner.py` expects canonical event order on `bus.published`
-- **Where:** `tests/test_trial_runner.py:155`
-- **Expected sequence:** `ctl.trial.start` → `ctl.trial.go` → ... → `ctl.trial.result`.
-- **Fix:** with S1 in place, this should pass. If not, the trial_runner is publishing in a different order; align by §38.3.
-
-### T4 — episode writer image-key naming (camera_1 vs cam_1)
-- **Status:** confirmed correct. Innate-os's actual `episode_0.h5` uses `/observations/images/camera_1` (with `camera_`), not `cam_`. The bus channel names use `cam_1` (per §5.2). Both are intended.
-- **No action.** But document this clearly in `episode_writer.py` so the next person doesn't "fix" it.
-
-## What NOT to do
-
-- Do **not** rewrite `H5EpisodeWriter`'s HDF5 layout. It matches `innate-os/skills/wave/episode_0.h5` exactly. The training pipeline depends on this byte-compatibility.
-- Do **not** modify `control/harness_control/schemas.py`, `channels.py`, or `testing.py` — those belong to the Spine fix agent.
-- Do **not** add new sidecar file kinds. The set in `sidecar_writers.py` matches §31.1; that's the contract.
-
-## Acceptance test
+Trial-tier tests are green: **10/10 passed** (target was 10 from original Trial agent run).
 
 ```
 cd control && unset PYTHONPATH AMENT_PREFIX_PATH
 python3 -m pytest tests/test_trial_runner.py tests/test_fakes.py tests/test_episode_writer.py -q
+# 10 passed in 0.95s
 ```
 
-Must end with `10 passed` (Trial agent's original count).
+## Original bugs (for history)
 
-## Files in scope
+### T1 — `bus.published` not on Spine's `InMemoryBus`
+- Fixed via Spine S1.
 
-Edit:
-- `control/harness_control/trial_runner.py` (only if event ordering needs fix)
-- `control/harness_control/sensors_fake.py`
-- `control/harness_control/robot_fake.py`
-- `control/harness_control/episode_writer.py` (probably no change)
-- `control/harness_control/sidecar_writers.py` (probably no change)
-- `control/tests/test_trial_runner.py`
-- `control/tests/test_fakes.py`
-- `control/tests/test_episode_writer.py`
-- `control/tests/conftest.py` (only if a shim broke; usually no)
+### T2 — image-channel naming (`OBS_IMAGE_PREFIX`)
+- No code change needed. `OBS_IMAGE_PREFIX = "obs.image"` is in `channels.py` and `f"{OBS_IMAGE_PREFIX}.cam_1" == OBS_IMAGE_CAM_1` holds.
 
-Do not touch:
-- `control/harness_control/schemas.py`, `channels.py`, `testing.py`, `bus_iface.py`, `shm_iface.py`, `config.py`, `ids.py`, `errors.py`, `contracts.py`, `cli.py`, `__init__.py`
-- `control/harness_control/safety_envelope.py`, `cord_state.py`, `interrupts_dispatcher.py`, `anatomy.py`, `live_sweep.py`
-- Anything outside `control/`.
+### T3 — canonical event order on `bus.published`
+- `ctl.trial.start` → `ctl.trial.go` → ... → `ctl.trial.result` is the emitted order; the test passes.
+
+### T4 — episode writer image-key naming (`camera_1` vs `cam_1`)
+- Confirmed intentional. The HDF5 file uses `/observations/images/camera_1` to match `innate-os/skills/wave/episode_0.h5` byte-for-byte. Bus channel names use `cam_1`. **Do not "fix" this.**
+
+## What still applies
+
+- Do not rewrite `H5EpisodeWriter`'s HDF5 layout — the training pipeline depends on byte-compat with the wave episode.
+- Do not modify Spine-owned files (`schemas.py`, `channels.py`, `testing.py`, etc.).
+- Do not add new sidecar kinds beyond what §31.1 specifies.
+
+## Followups for next iteration
+
+None for Trial itself. Real-bot integration is tracked under `prior-work-live-bot.md`. The `live_sweep` primitive (planning §20.4) is being implemented in `innate-os/skills/_primitives/` — once that lands, a trial that exercises it end-to-end becomes possible.

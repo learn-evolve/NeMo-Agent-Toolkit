@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# One-shot bootstrap: detect → install missing → link shared → wire shell.
+# Idempotent. Re-runnable. Honors HARNESS_DRY_RUN=1.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export HARNESS_ROOT="$ROOT"
+# shellcheck source=lib/common.sh
+. "$ROOT/lib/common.sh"
+
+step() { printf '\n%s== %s ==%s\n' "$C_BOLD" "$*" "$C_RESET" >&2; }
+
+step "1/6  detect"
+bash "$ROOT/lib/detect.sh" || true
+
+step "2/6  install missing"
+for tool in claude codex openclaw; do
+  bash "$ROOT/lib/install-$tool.sh" || warn "install-$tool exited non-zero (continuing)"
+done
+
+step "3/6  link shared assets"
+bash "$ROOT/lib/link.sh"
+
+step "4/6  link local mounts"
+bash "$ROOT/lib/mounts.sh" link || warn "mounts link had failures (continuing)"
+
+step "5/6  sync reference repos"
+bash "$ROOT/lib/refs.sh" sync || warn "refs sync had failures (continuing)"
+
+step "6/6  wire shell"
+bash "$ROOT/lib/shell.sh"
+
+echo
+ok "setup complete. Open a new shell or:  source $ROOT/env.sh"

@@ -1,0 +1,44 @@
+# --- secrets and local config ---
+.env
+.env.local
+state/secrets/*
+!state/secrets/.gitkeep
+*.pem
+*.key
+
+# --- runtime artifacts ---
+runs/*
+!runs/.gitkeep
+ipc/*/inbox/
+ipc/*/outbox/
+ipc/*/archive/
+ipc/*/processing/
+ipc/*/done/
+ipc/*/failed/
+state/*.sqlite
+state/*.sqlite-shm
+state/*.sqlite-wal
+state/cache/
+state/calibration.yaml
+state/anatomy_*.pkl
+
+# --- python ---
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- cross-mounts (these are symlinks, not data we own) ---
+innate-os
+innate-docs
+
+# --- editor cruft ---
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+

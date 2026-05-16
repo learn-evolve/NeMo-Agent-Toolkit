@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# harness — unified CLI for the learning-harness bootstrap.
+set -euo pipefail
+
+ROOT="${HARNESS_ROOT:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
+export HARNESS_ROOT="$ROOT"
+LIB="$ROOT/lib"
+
+usage() {
+  cat <<'EOF'
+harness — bootstrap & manage ~/.claude, ~/.codex, ~/.openclaw
+
+usage: harness <command> [args]
+
+commands:
+  status                  show installed tools, shell wiring, link state
+  setup                   full bootstrap (detect → install → link → shell)
+  install <tool>          install one tool: claude | codex | openclaw | all
+  link [--dry-run|--force]   (re)link shared share/{skills,agents}
+  shell                   add `source env.sh` to ~/.zshrc and ~/.bashrc
+  refs <sub>              manage VCS reference imports: list | sync | add | path
+  mounts <sub>            manage local symlink mounts:  list | link | add | path
+  doctor                  sanity-check the install; non-zero exit on problems
+  path                    print the harness root
+  help                    this message
+
+env vars:
+  HARNESS_DRY_RUN=1                  preview without executing
+  HARNESS_CLAUDE_INSTALL_CMD=...     override claude installer
+  HARNESS_CODEX_INSTALL_CMD=...      override codex installer
+  HARNESS_OPENCLAW_INSTALL_CMD=...   override openclaw installer
+  HARNESS_OPENCLAW_PREFIX=...        vendored npm prefix for openclaw
+EOF
+}
+
+cmd="${1:-help}"; shift || true
+
+case "$cmd" in
+  status)  exec bash "$LIB/detect.sh" ;;
+  setup)   exec bash "$ROOT/setup.sh" "$@" ;;
+  link)    exec bash "$LIB/link.sh" "$@" ;;
+  shell)   exec bash "$LIB/shell.sh" "$@" ;;
+  refs)    exec bash "$LIB/refs.sh" "$@" ;;
+  mounts)  exec bash "$LIB/mounts.sh" "$@" ;;
+  path)    echo "$ROOT"; exit 0 ;;
+  install)
+    target="${1:-}"
+    case "$target" in
+      claude|codex|openclaw) exec bash "$LIB/install-$target.sh" ;;
+      all|"")
+        for t in claude codex openclaw; do
+          bash "$LIB/install-$t.sh" || true
+        done
+        ;;
+      *) echo "unknown tool: $target (claude|codex|openclaw|all)" >&2; exit 2 ;;
+    esac
+    ;;
+  doctor)
+    fail=0
+    . "$LIB/common.sh"
+    for tool in claude codex openclaw; do
+      if [ "$tool" = openclaw ]; then
+        [ -x "$OPENCLAW_HOME/bin/openclaw" ] || command -v openclaw >/dev/null 2>&1 \
+          || { err "openclaw not runnable"; fail=1; }
+      else
+        command -v "$tool" >/dev/null 2>&1 || { err "$tool not on PATH"; fail=1; }
+      fi
+    done
+    grep -qsF '.learning-harness/env.sh' "$HOME/.zshrc" "$HOME/.bashrc" 2>/dev/null \
+      || { warn "shell not wired (run: harness shell)"; }
+    [ $fail -eq 0 ] && ok "doctor: ok"
+    exit $fail
+    ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 2 ;;
+esac

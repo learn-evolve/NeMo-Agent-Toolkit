@@ -39,61 +39,53 @@ If/when we self-host: GPU instance behind Tailscale, same client unchanged. We d
 
 The fast executor subscribes to `obs.semantic`, `obs.pose`, and `obs.vla` patterns. Defaults: ignore them. A skill that wants them sets `uses: [vlm, pose]` in its metadata; the executor then includes them in the LLM prompt context.
 
-### 12.6 NVIDIA Isaac ROS — local replacements for the "cloud" stubs
+### 12.6 NVIDIA Isaac ROS — additive `innate_*` nodes that wrap GPU containers
 
-`innate_vlm` / `innate_vla` / `innate_pose` are positioned as cloud endpoints by default, but the Maurice Jetson has a usable Ampere/Hopper GPU. Several of the boxes in §12.2 have native Isaac ROS counterparts that beat a network round-trip by an order of magnitude. The same client-node shape (params + `~/detections` / `~/poses` topics) stays; only the implementation behind it changes.
+The existing `ros2_ws/src/cloud/` packages (`innate_uninavid`, `innate_logger`, `innate_training_node`, `innate_cloud_msgs`, `clients`) are the canonical "innate cloud" pattern: a thin ROS node that owns its endpoint, a config dir, a `package.xml`, an `ws_client.py`, etc. **We do not swap or replace any of them.** New nodes follow the same pattern and live alongside them as **additions**.
 
-| §12 stub                  | Isaac ROS local replacement                                | What we get                                                 |
-| ------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------- |
-| `innate_pose` (FoundationPose) | `isaac_ros_foundationpose`                            | TensorRT-backed 6-DoF pose at ~15 Hz on Orin; no upload     |
-| `innate_vlm` (object detection / segmentation) | `isaac_ros_object_detection` + `isaac_ros_dnn_inference` | Local TensorRT inference; same `SemanticObs` shape |
-| Frame calibration AprilTags (§16.5) | `isaac_ros_apriltag`                              | GPU AprilTag detection at camera rate; replaces hand-roll   |
-| Preview compression (§16.6)       | `isaac_ros_compression` (NVENC)                     | Hardware H.264 for cross-bot previews; CPU stays free       |
-| Visual SLAM / `world` frame (scout note) | `isaac_ros_visual_slam` (cuVSLAM)            | Optional — gives us the `world` frame the TF tree lacks     |
-| `innate_vla`                      | (no Isaac equivalent yet)                           | Stay remote, or self-host on Triton; not a local win yet    |
+The Jetson's GPU lets us back several of those new nodes with locally-running Isaac ROS containers instead of remote endpoints. The node interface is unchanged — only the place its data comes from changes.
 
-#### Deployment shape
+| New `innate_*` node               | Where it pulls data from (deploy mode)                                                                | What it publishes                       |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `innate_pose`                     | `local`: `isaac_ros_foundationpose` container on same Jetson · `live`: remote endpoint · `stub`: canned | 6-DoF poses on `~/poses`               |
+| `innate_vlm`                      | `local`: `isaac_ros_object_detection` / `isaac_ros_dnn_inference` · `live`: remote · `stub`: empty   | `SemanticObs` on `~/detections`        |
+| `innate_apriltag` (calibration)   | `local`: `isaac_ros_apriltag` (GPU) · `stub`: CPU AprilTag fallback                                  | tag poses on `~/tags`                  |
+| `innate_compression` (preview)    | `local`: `isaac_ros_compression` (NVENC) · `stub`: CPU jpeg/h264                                     | encoded frames on `~/encoded`          |
+| `innate_slam` (optional)          | `local`: `isaac_ros_visual_slam` (cuVSLAM)                                                            | publishes the `world` frame to TF      |
+| `innate_vla` (when ready)         | `live`: remote (no Isaac equivalent yet)                                                              | action chunks on `~/traj`              |
 
-Isaac ROS packages ship as **Docker containers** (same pattern as Ollama). Each one is a separate compose service in `innate-os/`:
+Each new node is **additive** — added to `ros2_ws/src/cloud/` next to `innate_uninavid`. The naming, the `ws_client.py` style, the `params.yaml`, the launch file all mirror the existing template.
+
+#### Endpoint-policy update (additive — no existing node changes)
+
+Each new `innate_*` node ships with the four deploy modes (no existing node is altered):
+
+- `disabled` — node runs, publishes nothing.
+- `stub` — canned data, useful for dev without GPU.
+- `live` — remote endpoint (Tailscale).
+- `local` — Isaac ROS container on the same Jetson (new mode).
+
+#### Where the Isaac compose file lives
+
+`innate-os/docker-compose.isaac.yml` is a **new** file (not an edit to the existing `docker-compose.{dev,prod,test}.yml`). It defines the Isaac containers the new `innate_*` nodes can pull from. Bringing it up is opt-in.
 
 ```yaml
-# innate-os/docker-compose.isaac.yml (lands when we wire this up)
+# innate-os/docker-compose.isaac.yml (new file when we wire this up)
 services:
   foundationpose:
     image: nvcr.io/nvidia/isaac/foundationpose:3.2-d
     runtime: nvidia
-    network_mode: host          # share ROS DDS w/ host
-    volumes: [./ros2_ws:/workspaces/ws]
-  apriltag:
-    image: nvcr.io/nvidia/isaac/apriltag:3.2-d
-    runtime: nvidia
     network_mode: host
 ```
 
-The harness side is unchanged — `innate_pose` becomes a thin adapter that subscribes to `/foundationpose/poses` and republishes on Redis `obs.pose`.
+#### Latency expectations (for the `local` mode of each new node)
 
-#### Endpoint-policy update
-
-Each cloud-client node gets a fourth deploy mode beyond `disabled` / `stub` / `live`:
-
-- `local` — talks to the Isaac ROS container on the same machine. Configured via the same `endpoint_url` mechanism; the wire shape stays identical.
-
-Default for new deploys becomes `local` when an Isaac container is present, falling back to `stub` otherwise. A clean Jetson with Isaac containers running auto-wires; a development laptop without GPU stays on `stub`.
-
-#### Latency rewrite
-
-§12.4's budget assumed cloud calls. Initial Orin AGX expectations once each container is spun up:
-
-| Op                              | Cloud (Tailscale)  | Isaac ROS local           |
-| ------------------------------- | ------------------ | ------------------------- |
-| FoundationPose @ 5 Hz RGBD      | 200-500 ms RTT     | **~60 ms**                |
-| Object detection @ 10 Hz 640²   | 80-150 ms RTT      | **~25 ms**                |
-| AprilTag detect @ 30 Hz         | not viable         | **~5 ms**                 |
-| H.264 encode 1080p              | 30 ms CPU          | **<5 ms** NVENC           |
-
-#### Where the compose file lives
-
-Per the standing rule (skills + agents + ROS nodes live in innate-os; harness is orchestration only), `docker-compose.isaac.yml` lands in `innate-os/` alongside the existing `docker-compose.{dev,prod,test}.yml`. The harness only references the compose service names via env vars.
+| Op                              | `live` (cloud, Tailscale) | `local` (Isaac ROS on Jetson) |
+| ------------------------------- | ------------------------- | ----------------------------- |
+| FoundationPose @ 5 Hz RGBD      | 200-500 ms RTT            | **~60 ms**                    |
+| Object detection @ 10 Hz 640²   | 80-150 ms RTT             | **~25 ms**                    |
+| AprilTag detect @ 30 Hz         | not viable                | **~5 ms**                     |
+| H.264 encode 1080p              | 30 ms CPU                 | **<5 ms** NVENC               |
 
 ---
 

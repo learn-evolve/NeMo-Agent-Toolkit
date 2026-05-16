@@ -31,6 +31,8 @@ Re-running is safe; every step is idempotent. The script will:
     skills/         # symlinked into ~/.claude/skills and ~/.openclaw/plugin-skills/shared
                     # (codex is left alone; it has built-in skills under .system/ — hand-link if needed)
     agents/         # symlinked into ~/.openclaw/agents/shared
+  installs/         # skill-pack recipes (markdown + paste-ready Claude prompts) —
+                    # not auto-executed; read, then run the prompt
   state/
     refs.conf       # VCS reference repos    (name|url|branch|path) — git-managed
     mounts.conf     # local symlink mounts   (name|src|path)        — never written

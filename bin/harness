@@ -21,6 +21,7 @@ commands:
   refs <sub>              manage VCS reference imports: list | sync | add | path
   mounts <sub>            manage local symlink mounts:  list | link | add | path
   ollama <sub>            manage local Ollama container: up | down | status | pull | shell | logs | url
+  exp <sub>               run experiments: list | plan | show | consolidate | run | eval
   doctor                  sanity-check the install; non-zero exit on problems
   path                    print the harness root
   help                    this message
@@ -44,6 +45,7 @@ case "$cmd" in
   refs)    exec bash "$LIB/refs.sh" "$@" ;;
   mounts)  exec bash "$LIB/mounts.sh" "$@" ;;
   ollama)  exec bash "$LIB/ollama.sh" "$@" ;;
+  exp)     exec bash "$LIB/exp.sh" "$@" ;;
   path)    echo "$ROOT"; exit 0 ;;
   install)
     target="${1:-}"

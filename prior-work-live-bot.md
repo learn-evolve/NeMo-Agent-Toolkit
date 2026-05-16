@@ -1,98 +1,57 @@
-# prior-work-live-bot.md — real-bot scout brief
+# prior-work-live-bot.md — real-bot scout results
 
-## Goal
+Live measurements taken against the Maurice bot (maurice-01) on the Jetson while plugged in and idle. Scripts live at `/home/jetson1/innate-os/scripts/scout/` per the directory constraint. Reflexive RTT test published zero-twist `/cmd_vel` only; the bot did not move.
 
-The Maurice bot is **plugged in and on right now**. Sample real ROS data and time the three-tier execution loop assumptions from `planning/190-realtime-tiers.md`. We need to know which timing claims hold and which need adjustment before writing more code against them.
+## Environment
 
-## Constraint
+- Host: `maurice-01` (Jetson, Linux 5.15.148-tegra)
+- ROS 2: Humble, sourced from `/opt/ros/humble/setup.bash`
+- Python: 3.10 with `rclpy`, `numpy`, `PIL` (Pillow), `httpx`, `cv_bridge` all importable
+- Ollama: **not installed** on this host
+- Bot state: powered, no operator driving — `/cmd_vel` had no publishers during the inventory window
 
-**Skill code and persistent agents MUST live under `/home/jetson1/innate-os/`, not under `.learning-harness/`.** `.learning-harness/` is orchestration/development only. The scout writes its sampling scripts to `innate-os/scripts/scout/` and its findings to `.learning-harness/prior-work-live-bot.md` (this file — overwrite at the end).
+## Topic mapping (canonical -> actual)
 
-## What to measure
+| Brief name                       | Actual topic                            | Notes |
+|----------------------------------|-----------------------------------------|-------|
+| proprio (`/joint_states`)        | `/joint_states`                         | present, very fast |
+| odom                             | `/odom`                                 | ~30 Hz |
+| cmd_vel                          | `/cmd_vel`                              | no publisher when idle; scout publishes zero-twist |
+| main camera (`/camera_1/image_raw`) | `/mars/main_camera/left/image_raw`   | 640x480 bgr8 |
+| arm camera                       | `/mars/arm/image_raw`                   | 640x480 bgr8, 30 Hz |
+| TF base->world                   | `odom -> base_link` (no `world` frame)  | `base_link` and `world` not in TF tree; used closest dynamic transform |
 
-For each, write the **observed value** plus a one-line note on whether the planning-doc assumption holds.
+## Results (run 2026-05-16 22:11 UTC, on maurice-01)
 
-### L1 — Topic inventory + rates
+| Measurement                                | Observed                  | Planning-doc claim       | Status        |
+|--------------------------------------------|---------------------------|--------------------------|---------------|
+| `/joint_states` rate (5 s)                 | **199.2 Hz** (n=599)      | 50 Hz (§5.2)             | OK (4x faster than assumed) |
+| `/odom` rate (5 s)                         | 30.0 Hz                   | (unspecified)            | recorded      |
+| `/cmd_vel` rate (5 s)                      | no publishers (bot idle)  | (unspecified)            | recorded      |
+| `/mars/main_camera/left/image_raw` (5 s)   | 14.3 Hz                   | 10 Hz (§5.2)             | OK (exceeds)  |
+| `/mars/arm/image_raw` (5 s)                | 30.5 Hz                   | (unspecified)            | recorded      |
+| Reflexive RTT p50 (Python+rclpy, n=5838)   | **0.235 ms**              | ≤ 10 ms (§27.1)          | OK            |
+| Reflexive RTT p95                          | 1.262 ms                  | ≤ 10 ms                  | OK            |
+| Reflexive RTT p99                          | 3.044 ms                  | ≤ 10 ms                  | OK            |
+| Reflexive RTT max                          | 9.618 ms                  | ≤ 10 ms                  | OK (one tick at edge) |
+| Ollama time-to-first-token                 | N/A                       | ~50 ms (§37.2)           | N/A (ollama not installed; not in scope to install) |
+| Ollama full action chunk                   | N/A                       | ~500 ms with grammar     | N/A (same)    |
+| JPEG 224x224 @ Q75 encode time (mean of 5) | 6.29 ms (warm runs <1 ms; first run 26.9 ms cold) | (unspecified)  | recorded |
+| JPEG bytes (mean of 5)                     | **8.77 KB**               | ~50 KB (§16.6)           | NEEDS-FIX (bandwidth claim overstated ~5.7x) |
+| TF `odom`->`base_link` mean age (10 s)     | 3.10 ms                   | (unspecified)            | recorded      |
+| TF `odom`->`base_link` max age (10 s)      | 22.31 ms                  | (unspecified)            | recorded      |
 
-- `ros2 topic list` — what's actually publishing?
-- For each canonical proprio/image topic, run `ros2 topic hz` for 5 s and record Hz.
-- Specifically: `/joint_states` (or whatever the proprio analogue is), `/camera_1/image_raw` (or whatever the camera is), `/odom`, `/cmd_vel`.
-- Compare to planning.md §5.2 expectations: proprio @ 50 Hz, image @ 10 Hz.
+### Raw scout output (excerpts)
 
-### L2 — Reflexive tier budget (`planning/190-realtime-tiers.md` §27.1)
-
-Write a small Python script (in `innate-os/scripts/scout/reflexive_tick.py`):
-
-1. Subscribe to `/joint_states` via rclpy.
-2. On each message: do a no-op safety check (e.g. `numpy.linalg.norm(qpos) < 100`) and immediately publish to `/cmd_vel` (zero twist).
-3. Measure round-trip latency over 30 s; report p50, p95, p99 in ms.
-
-The §27.1 claim is **≤ 10 ms cycle**. We need to know if Python+rclpy can hit that on this Jetson or whether we'll need C++/cython for the reflexive tier.
-
-### L3 — Tactical tier budget (Ollama latency)
-
-If Ollama is installed and a small model is loaded:
-
-1. Build a `worker.v1` template-shaped prompt (see `planning/180-local-llm-template.md` §26.1) and POST it to `http://127.0.0.1:11434/api/generate` with `stream=true`.
-2. Measure: (a) time to first token, (b) time to first complete JSON action, (c) time to a full 5-target chunk.
-3. If Ollama isn't installed: report that. Do NOT install it; out of scope.
-
-The §26 / §38 claims are ~100-250 ms for an action chunk with grammar-constrained decoding. We need to know baseline (no grammar) latency.
-
-### L4 — Image throughput
-
-Take 5 frames from `/camera_1/image_raw` (or equivalent), JPEG-encode to 224×224 @ Q75, measure encode time + bytes. Confirms our §16.6 bandwidth claim (~50 KB/frame at 5 Hz).
-
-### L5 — Clock sync / TF freshness
-
-`ros2 run tf2_ros tf2_echo` between `base_link` and `world` (or a useful pair). Record TF age over 10 s; report mean and max.
-
-## Output
-
-Overwrite this file (`prior-work-live-bot.md`) with a **results section** in this shape:
-
-```markdown
-## Results (run YYYY-MM-DD HH:MM, on maurice-01)
-
-| Measurement                             | Observed       | Planning-doc claim     | Status              |
-|-----------------------------------------|----------------|------------------------|---------------------|
-| /joint_states rate (5 s)                | NN.N Hz        | 50 Hz                  | OK / NEEDS-FIX      |
-| Reflexive RTT p50 (Python+rclpy)        | NN.N ms        | ≤ 10 ms                | OK / NEEDS-FIX      |
-| Reflexive RTT p99                       | NN.N ms        | ≤ 10 ms                | OK / NEEDS-FIX      |
-| Ollama time-to-first-token (3B model)   | NNN ms or N/A  | ~50 ms (§37.2)         | OK / NEEDS-FIX / N/A|
-| Ollama full action chunk                | NNN ms or N/A  | ~500 ms with grammar   | OK / NEEDS-FIX / N/A|
-| JPEG 224² @ Q75 encode time             | NN ms          | (unspecified)          | recorded            |
-| JPEG bytes                              | NN KB          | ~50 KB                 | OK / NEEDS-FIX      |
-| TF /base_link → /world max age          | NN ms          | (unspecified)          | recorded            |
+- `reflexive_tick.py --duration 30`: `samples=5838 duration_s=30.0  p50=0.235 ms  p95=1.262 ms  p99=3.044 ms  max=9.618 ms`
+- `image_throughput.py`: per-frame `26.92, 0.71, 2.49, 0.70, 0.65` ms; bytes `8760, 8769, 8790, 8762, 8761`; src `640x480 bgr8`
+- `ollama_latency.py`: `N/A: ollama not installed or no models present` (exit 0)
+- TF age sampler: `samples=301 mean_age_ms=3.10 max_age_ms=22.31 min=1.16`
 
 ## Recommendations
 
-(1-3 bullets — keep tight)
-```
-
-If a step can't run (no Ollama, topic absent, rclpy fails to import), record that in the row and move on; don't block on it.
-
-## Files in scope
-
-Write under `innate-os/scripts/scout/`:
-- `topic_inventory.sh` (bash)
-- `reflexive_tick.py` (Python + rclpy)
-- `ollama_latency.py` (Python + httpx)
-- `image_throughput.py` (Python + rclpy + Pillow)
-
-These belong in innate-os per the directory constraint. Add a one-line `innate-os/scripts/scout/README.md` explaining what they do.
-
-Overwrite this file with the results table.
-
-## What NOT to do
-
-- Do **not** move the bot. No `/cmd_vel` publishes with non-zero values. Reflexive RTT test uses zero-twist.
-- Do **not** install new packages on the Jetson.
-- Do **not** push to GitHub. Local commits only.
-- Do **not** edit anything under `.learning-harness/control/` or `.learning-harness/logging/`.
-
-## Commit when done
-
-`cd /home/jetson1/innate-os && git add scripts/scout/ && git commit -m "scout: live-bot timing measurements for planning/190-realtime-tiers.md"` (only if innate-os is a git repo with a remote you can push to — otherwise just commit locally).
-
-Then `cd /home/jetson1/.learning-harness && git add prior-work-live-bot.md && git commit -m "scout results: live-bot timing on maurice-01"`.
+- **Reflexive tier in pure Python is viable.** p99 = 3.0 ms with a single outlier at 9.6 ms; the 10 ms budget in §27.1 holds without C++/cython. The outlier is suspicious for GC/scheduling jitter — pin the loop to a real-time-priority thread (or isolate a CPU) before locking the design.
+- **Update the planning-doc rate assumptions.** `/joint_states` runs at ~200 Hz (4x the §5.2 claim) and the main camera runs at ~14 Hz; size the bus, log cadence, and chunk horizons to those numbers, not 50 Hz / 10 Hz.
+- **JPEG-bandwidth claim (§16.6) is conservative by ~5x.** 224x224 Q75 frames are ~8.8 KB, not 50 KB — at 5 Hz that's ~44 KB/s, opening room for higher resolution, higher Q, or a parallel arm-cam stream within the original budget.
+- **Ollama tier (§26 / §37 / §38) is unmeasured on this host.** Re-run `ollama_latency.py` once a model is staged on a development host; do not commit timing decisions for the tactical tier until that happens.
+- **No `world` frame exists in TF.** `tf2_echo base_link world` fails — the planning doc should reference `odom -> base_link` (or whichever map frame the localization stack actually publishes) instead of `world`.

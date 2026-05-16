@@ -103,7 +103,7 @@ All narration uses **world frame**. Each bot converts to its own base frame befo
 
 Two channels:
 
-- **Live preview (low fidelity).** MQTT preview topic at 1 Hz, JPEG ≤ 50 KB. Enough for narration; not enough for training.
+- **Live preview (low fidelity).** MQTT preview topic at 1 Hz, JPEG ≤ 50 KB. Enough for narration; not enough for training. (Scout measured 224×224 Q75 ≈ **8.8 KB**, ~5× under the 50 KB cap — room to bump resolution or run two preview streams.)
 - **Post-trial publish (high fidelity).** After each trial, the worker pushes the episode .h5 and the rosbag to the HF dataset for this skill. The watcher's role_agent watches for `dataset_revision` events from HF and pulls down the latest. Net: each bot can replay any trial the other has done.
 
 The watcher can also "see itself" by pulling its own peer's preview while it's the worker. The HF push is what lets either bot review past trials offline.

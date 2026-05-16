@@ -17,9 +17,9 @@ Naming: `<class>.<subject>[.<qualifier>]`. All payloads JSON.
 
 | Channel               | Direction        | Payload schema (§8)                       | Cadence            |
 | --------------------- | ---------------- | ----------------------------------------- | ------------------ |
-| `obs.proprio`         | bridge → loop    | `ObservationFrame.proprio`                | 50 Hz (downsampled to 10 in loop) |
-| `obs.image.cam_1`     | bridge → loop    | `ObservationFrame.image_ref` (b64 or path) | 10 Hz             |
-| `obs.image.cam_2`     | bridge → loop    | same                                       | 10 Hz             |
+| `obs.proprio`         | bridge → loop    | `ObservationFrame.proprio`                | **~200 Hz on maurice-01** (downsample to 10 Hz in loop) |
+| `obs.image.cam_1`     | bridge → loop    | `ObservationFrame.image_ref` (path)        | **~14 Hz** (`/mars/main_camera/left/image_raw`) |
+| `obs.image.cam_2`     | bridge → loop    | same                                       | **~30 Hz** (`/mars/arm/image_raw`) |
 | `obs.semantic`        | cloud → loop     | `SemanticObs` (detections, poses)          | as available (stub) |
 | `obs.ready`           | bridge → loop    | `{trial_id, t_robot_ready}`                | event              |
 | `act.cmd`             | loop → bridge    | `Action`                                   | 10 Hz              |

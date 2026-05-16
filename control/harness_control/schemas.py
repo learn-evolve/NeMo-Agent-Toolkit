@@ -10,10 +10,11 @@ Sources:
 
 from __future__ import annotations
 
+import hashlib
 from enum import IntEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Literal aliases (use pydantic's Literal handling for enum-like strings)
@@ -339,6 +340,15 @@ class Interrupt(_Frozen):
     exit_mode: ExitMode | None = None
     decel_profile: DecelProfile | None = None
     recovery: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _derive_cause_hash(self) -> "Interrupt":
+        """Auto-derive `cause_hash` as sha1(cause)[:16] when omitted."""
+        if self.cause_hash is None:
+            digest = hashlib.sha1(self.cause.encode()).hexdigest()[:16]
+            # bypass validate_assignment to avoid re-running this validator
+            object.__setattr__(self, "cause_hash", digest)
+        return self
 
 
 # ---------------------------------------------------------------------------

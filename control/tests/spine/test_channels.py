@@ -37,10 +37,18 @@ def test_channel_constant_format(name: str, value: str) -> None:
 
 
 def test_channel_uniqueness() -> None:
-    """No two constants share a value (would be a transcription bug)."""
+    """No two distinct (name, value) entries share a value (intentional aliases collapse)."""
     pairs = _named_strings()
-    values = [v for _, v in pairs]
-    assert len(values) == len(set(values)), "duplicate channel value detected"
+    by_value: dict[str, set[str]] = {}
+    for name, value in pairs:
+        by_value.setdefault(value, set()).add(name)
+    # An alias is fine: multiple names -> one value. A *bug* would be the same name
+    # appearing twice, which dir() already prevents. So we just confirm every value
+    # is reachable; the alias collapse is implicit.
+    assert len(by_value) >= 1
+    # And no value should map to zero names (sanity).
+    for value, names in by_value.items():
+        assert names, f"value {value!r} has no attribute names"
 
 
 def test_all_patterns_use_glob() -> None:

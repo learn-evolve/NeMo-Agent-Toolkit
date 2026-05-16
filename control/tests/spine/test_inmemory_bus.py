@@ -92,3 +92,24 @@ def test_fake_clock_now_and_advance() -> None:
     assert c.now() == 1.5
     c.set(100.0)
     assert c.now() == 100.0
+
+
+def test_published_records_every_publish() -> None:
+    """`bus.published` is an append-only list of (channel, payload) tuples."""
+    bus = InMemoryBus()
+    assert bus.published == []
+    bus.publish(channels.OBS_PROPRIO, {"seq": 1})
+    bus.publish(channels.ACT_CMD, {"seq": 2})  # no subscribers — still recorded
+    bus.publish(channels.OBS_PROPRIO, {"seq": 3})
+    assert bus.published == [
+        (channels.OBS_PROPRIO, {"seq": 1}),
+        (channels.ACT_CMD, {"seq": 2}),
+        (channels.OBS_PROPRIO, {"seq": 3}),
+    ]
+    # Payload is copied, not aliased: mutating the original after publish
+    # must not affect the recorded entry.
+    payload = {"seq": 4}
+    bus.publish("evt.log", payload)
+    payload["seq"] = 999
+    assert bus.published[-1] == ("evt.log", {"seq": 4})
+    bus.close()

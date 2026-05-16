@@ -104,6 +104,7 @@ class InMemoryBus:
         self._subs: list[_Subscriber] = []
         self._closed: bool = False
         self._now = time.monotonic
+        self.published: list[tuple[str, dict[str, Any]]] = []
 
     # -- pubsub -----------------------------------------------------------
 
@@ -113,6 +114,7 @@ class InMemoryBus:
             raise BusError("publish on closed bus")
         if not isinstance(payload, dict):
             raise BusError(f"payload must be dict, got {type(payload).__name__}")
+        self.published.append((channel, dict(payload)))
         delivered = 0
         for sub in self._subs:
             if fnmatch.fnmatchcase(channel, sub.pattern):

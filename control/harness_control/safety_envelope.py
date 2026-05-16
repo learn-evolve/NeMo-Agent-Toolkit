@@ -11,7 +11,6 @@ from __future__ import annotations
 import math
 import os
 import time
-from dataclasses import dataclass, field
 from typing import Any
 
 try:  # Spine — may not exist in this worktree.
@@ -20,29 +19,35 @@ try:  # Spine — may not exist in this worktree.
     from harness_control.errors import SafetyError  # type: ignore
     from harness_control.config import settings  # type: ignore
 except Exception:  # pragma: no cover — local fallbacks for isolated worktree.
+    from dataclasses import dataclass, field
+
     @dataclass
     class SafetyVerdict:  # type: ignore[no-redef]
         """Local shim mirroring Spine SafetyVerdict."""
 
-        kind: str = "ok"  # ok | warn | abort
-        reason: str = ""
-        recovery_delta: dict = field(default_factory=dict)
-        meta: dict = field(default_factory=dict)
+        verdict: str = "ok"  # ok | warn | abort | clip
+        reason: str | None = None
+        clipped_vec: list[float] | None = None
 
         @classmethod
-        def ok(cls, reason: str = "") -> "SafetyVerdict":
+        def ok(cls, reason: str | None = None) -> "SafetyVerdict":
             """Return an ok verdict."""
-            return cls(kind="ok", reason=reason)
+            return cls(verdict="ok", reason=reason)
 
         @classmethod
-        def warn(cls, reason: str, **meta: Any) -> "SafetyVerdict":
+        def warn(cls, reason: str | None = None) -> "SafetyVerdict":
             """Return a warn verdict."""
-            return cls(kind="warn", reason=reason, meta=dict(meta))
+            return cls(verdict="warn", reason=reason)
 
         @classmethod
-        def abort(cls, reason: str, recovery: dict | None = None, **meta: Any) -> "SafetyVerdict":
+        def abort(cls, reason: str | None = None, clipped_vec: list[float] | None = None) -> "SafetyVerdict":
             """Return an abort verdict."""
-            return cls(kind="abort", reason=reason, recovery_delta=recovery or {}, meta=dict(meta))
+            return cls(verdict="abort", reason=reason, clipped_vec=clipped_vec)
+
+        @classmethod
+        def clip(cls, clipped_vec: list[float], reason: str | None = None) -> "SafetyVerdict":
+            """Return a clip verdict."""
+            return cls(verdict="clip", reason=reason, clipped_vec=clipped_vec)
 
     class SafetyChecker:  # type: ignore[no-redef]
         """Local shim Protocol."""
@@ -77,6 +82,10 @@ _SOFT_LIMIT_MARGIN_RAD: float = math.radians(5.0)
 _STRICT_VEL_SCALE: float = 0.5
 _STRICT_ACC_SCALE: float = 0.3
 _CALIB_FRESHNESS_S: float = 24 * 3600.0  # 24 h
+
+# Reason-string marker used to convey "log_only" intent (since SafetyVerdict
+# carries no `meta` field). Callers can grep for this token.
+_LOG_ONLY_TAG: str = "log_only"
 
 
 def _joint_hard_limits(world: dict) -> list[tuple[float, float]] | None:
@@ -179,9 +188,7 @@ class MinimalEnvelope(SafetyChecker):
         wrap = _cord_wrap_rad(world)
         if wrap >= self.cord_abort_rad:
             return SafetyVerdict.abort(
-                reason=f"cord_wrap_abort:{wrap:.2f}rad",
-                recovery={"kind": "retreat", "target": "last_safe_pose"},
-                preset=self.name,
+                reason=f"cord_wrap_abort:{wrap:.2f}rad preset={self.name}",
             )
         # Joint hard limit — only the offending joint, but envelope still aborts.
         limits = _joint_hard_limits(world)
@@ -191,16 +198,12 @@ class MinimalEnvelope(SafetyChecker):
                     break
                 if qpos[i] < lo or qpos[i] > hi:
                     return SafetyVerdict.abort(
-                        reason=f"joint_hard_limit:j{i}",
-                        recovery={"kind": "retreat", "joint": i},
-                        preset=self.name,
+                        reason=f"joint_hard_limit:j{i} preset={self.name}",
                     )
         # Cord warn → warn (log-only behavior is policy upstream).
         if wrap >= self.cord_warn_rad:
             return SafetyVerdict.warn(
-                reason=f"cord_wrap_warn:{wrap:.2f}rad",
-                preset=self.name,
-                log_only=True,
+                reason=f"cord_wrap_warn:{wrap:.2f}rad preset={self.name} {_LOG_ONLY_TAG}",
             )
         return SafetyVerdict.ok("minimal:pass")
 
@@ -225,7 +228,7 @@ class ModerateEnvelope(MinimalEnvelope):
     ) -> SafetyVerdict:
         """Run moderate-preset checks."""
         base = super().check(qpos, qvel, world, intended_delta)
-        if base.kind == "abort":
+        if base.verdict == "abort":
             return base
         # Soft joint limits — abort if within margin of hard limit.
         limits = _joint_hard_limits(world)
@@ -235,17 +238,13 @@ class ModerateEnvelope(MinimalEnvelope):
                     break
                 if qpos[i] <= lo + self.soft_margin_rad or qpos[i] >= hi - self.soft_margin_rad:
                     return SafetyVerdict.abort(
-                        reason=f"joint_soft_limit:j{i}",
-                        recovery={"kind": "retreat", "joint": i},
-                        preset=self.name,
+                        reason=f"joint_soft_limit:j{i} preset={self.name}",
                     )
         # Ground floor.
         z = _ee_z(world)
         if z is not None and z < self.floor_z_m:
             return SafetyVerdict.abort(
-                reason=f"ground_collision:z={z:.4f}",
-                recovery={"kind": "retreat", "axis": "z"},
-                preset=self.name,
+                reason=f"ground_collision:z={z:.4f} preset={self.name}",
             )
         # Predictive self-collision via capsule SDF.
         caps = _capsules(world)
@@ -253,9 +252,7 @@ class ModerateEnvelope(MinimalEnvelope):
             hit = _capsule_pairs_min_dist(caps)
             if hit is not None and hit[2] <= 0.0:
                 return SafetyVerdict.abort(
-                    reason=f"self_collision:{hit[0]}<->{hit[1]}:{hit[2]:.4f}m",
-                    recovery={"kind": "retreat", "links": [hit[0], hit[1]]},
-                    preset=self.name,
+                    reason=f"self_collision:{hit[0]}<->{hit[1]}:{hit[2]:.4f}m preset={self.name}",
                 )
         return base
 
@@ -281,7 +278,7 @@ class StrictEnvelope(ModerateEnvelope):
     ) -> SafetyVerdict:
         """Run strict-preset checks."""
         base = super().check(qpos, qvel, world, intended_delta)
-        if base.kind == "abort":
+        if base.verdict == "abort":
             return base
         # Calibration freshness.
         ts = world.get("calibration_ts") if isinstance(world, dict) else None
@@ -289,9 +286,7 @@ class StrictEnvelope(ModerateEnvelope):
             age = max(0.0, time.time() - float(ts))
             if age > self.calib_max_age_s:
                 return SafetyVerdict.abort(
-                    reason=f"calibration_stale:{age:.0f}s",
-                    recovery={"kind": "halt"},
-                    preset=self.name,
+                    reason=f"calibration_stale:{age:.0f}s preset={self.name}",
                 )
         # Velocity caps (scaled).
         qd_max = _joint_qd_max(world)
@@ -302,9 +297,7 @@ class StrictEnvelope(ModerateEnvelope):
                 cap = qd_max[i] * self.vel_scale
                 if abs(qd) > cap:
                     return SafetyVerdict.abort(
-                        reason=f"velocity_cap:j{i}:{qd:.3f}>{cap:.3f}",
-                        recovery={"kind": "scale", "joint": i, "factor": 0.5},
-                        preset=self.name,
+                        reason=f"velocity_cap:j{i}:{qd:.3f}>{cap:.3f} preset={self.name}",
                     )
         else:
             # Fall back to a generic cap so strict is never permissive.
@@ -312,9 +305,7 @@ class StrictEnvelope(ModerateEnvelope):
             for i, qd in enumerate(qvel):
                 if abs(qd) > cap:
                     return SafetyVerdict.abort(
-                        reason=f"velocity_cap_default:j{i}:{qd:.3f}>{cap:.3f}",
-                        recovery={"kind": "scale", "joint": i, "factor": 0.5},
-                        preset=self.name,
+                        reason=f"velocity_cap_default:j{i}:{qd:.3f}>{cap:.3f} preset={self.name}",
                     )
         # Acceleration caps using intended_delta velocities if given.
         ddq = intended_delta.get("qdd") if isinstance(intended_delta, dict) else None
@@ -325,9 +316,7 @@ class StrictEnvelope(ModerateEnvelope):
                 cap *= self.acc_scale
                 if abs(float(a)) > cap:
                     return SafetyVerdict.abort(
-                        reason=f"accel_cap:j{i}:{a:.3f}>{cap:.3f}",
-                        recovery={"kind": "scale", "joint": i, "factor": 0.5},
-                        preset=self.name,
+                        reason=f"accel_cap:j{i}:{a:.3f}>{cap:.3f} preset={self.name}",
                     )
         return base
 

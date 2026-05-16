@@ -35,14 +35,14 @@ def test_minimal_envelope_edge_passes():
     qpos = [math.pi - 0.001] + [0.0] * 5  # 0.06° from hard limit
     qvel = [0.0] * 6
     v = env.check(qpos, qvel, _world(), {})
-    assert v.kind == "ok"
+    assert v.verdict == "ok"
 
 
 def test_minimal_ground_at_z_0_001_passes():
     """Ground check disabled under minimal — z = 1 mm is fine."""
     env = MinimalEnvelope()
     v = env.check([0.0] * 6, [0.0] * 6, _world(ee_xyz=(0.0, 0.0, 0.001)), {})
-    assert v.kind == "ok"
+    assert v.verdict == "ok"
 
 
 def test_minimal_cord_warn_log_only_at_1000deg():
@@ -50,8 +50,8 @@ def test_minimal_cord_warn_log_only_at_1000deg():
     env = MinimalEnvelope()
     wrap = math.radians(1000.0)  # ≈ 17.45 rad
     v = env.check([0.0] * 6, [0.0] * 6, _world(cord_wrap_rad=wrap), {})
-    assert v.kind == "warn"
-    assert v.meta.get("log_only") is True
+    assert v.verdict == "warn"
+    assert "log_only" in (v.reason or "")
 
 
 def test_minimal_cord_abort_at_1500deg():
@@ -59,8 +59,8 @@ def test_minimal_cord_abort_at_1500deg():
     env = MinimalEnvelope()
     wrap = math.radians(1500.0)
     v = env.check([0.0] * 6, [0.0] * 6, _world(cord_wrap_rad=wrap), {})
-    assert v.kind == "abort"
-    assert "cord_wrap_abort" in v.reason
+    assert v.verdict == "abort"
+    assert "cord_wrap_abort" in (v.reason or "")
 
 
 def test_minimal_self_collision_disabled():
@@ -71,7 +71,7 @@ def test_minimal_self_collision_disabled():
         {"name": "b", "xyz": (0.05, 0.0, 0.0), "radius": 0.05},
     ]
     v = env.check([0.0] * 6, [0.0] * 6, _world(capsules=caps), {})
-    assert v.kind == "ok"
+    assert v.verdict == "ok"
 
 
 # -- ModerateEnvelope --------------------------------------------------------
@@ -81,8 +81,8 @@ def test_moderate_ground_at_z_0_001_aborts():
     """Ground check enforced at 2 cm floor under moderate."""
     env = ModerateEnvelope()
     v = env.check([0.0] * 6, [0.0] * 6, _world(ee_xyz=(0.0, 0.0, 0.001)), {})
-    assert v.kind == "abort"
-    assert "ground_collision" in v.reason
+    assert v.verdict == "abort"
+    assert "ground_collision" in (v.reason or "")
 
 
 def test_moderate_soft_limit_5deg_from_hard():
@@ -90,8 +90,8 @@ def test_moderate_soft_limit_5deg_from_hard():
     env = ModerateEnvelope()
     qpos = [math.pi - math.radians(4.0)] + [0.0] * 5
     v = env.check(qpos, [0.0] * 6, _world(), {})
-    assert v.kind == "abort"
-    assert "joint_soft_limit" in v.reason
+    assert v.verdict == "abort"
+    assert "joint_soft_limit" in (v.reason or "")
 
 
 def test_moderate_predictive_self_collision():
@@ -102,8 +102,8 @@ def test_moderate_predictive_self_collision():
         {"name": "j5",    "xyz": (0.02, 0.0, 0.0), "radius": 0.05},
     ]
     v = env.check([0.0] * 6, [0.0] * 6, _world(capsules=caps), {})
-    assert v.kind == "abort"
-    assert "self_collision" in v.reason
+    assert v.verdict == "abort"
+    assert "self_collision" in (v.reason or "")
 
 
 # -- StrictEnvelope ----------------------------------------------------------
@@ -115,8 +115,8 @@ def test_strict_velocity_above_cap_fails():
     qd = [0.0] * 6
     qd[2] = 2.5  # qd_max=3.0 → cap=1.5 → 2.5 > 1.5
     v = env.check([0.0] * 6, qd, _world(), {})
-    assert v.kind == "abort"
-    assert "velocity_cap" in v.reason
+    assert v.verdict == "abort"
+    assert "velocity_cap" in (v.reason or "")
 
 
 def test_strict_acceleration_cap():
@@ -124,8 +124,8 @@ def test_strict_acceleration_cap():
     env = StrictEnvelope()
     intent = {"qdd": [0.0, 0.0, 5.0, 0.0, 0.0, 0.0]}  # cap=12*0.3=3.6
     v = env.check([0.0] * 6, [0.0] * 6, _world(), intent)
-    assert v.kind == "abort"
-    assert "accel_cap" in v.reason
+    assert v.verdict == "abort"
+    assert "accel_cap" in (v.reason or "")
 
 
 def test_strict_calibration_stale_aborts():
@@ -139,8 +139,8 @@ def test_strict_calibration_stale_aborts():
         _world(calibration_ts=time.time() - 48 * 3600.0),
         {},
     )
-    assert v.kind == "abort"
-    assert "calibration_stale" in v.reason
+    assert v.verdict == "abort"
+    assert "calibration_stale" in (v.reason or "")
 
 
 # -- Factory ----------------------------------------------------------------

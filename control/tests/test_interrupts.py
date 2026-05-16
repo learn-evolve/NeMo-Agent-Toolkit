@@ -23,8 +23,8 @@ class _Bus:
 
 
 def _mk(level: int, cause: str = "x", source: str = "test") -> Interrupt:
-    """Construct a minimal Interrupt."""
-    return Interrupt(level=level, source=source, cause=cause)
+    """Construct a minimal Interrupt; coerce bare ints to InterruptLevel."""
+    return Interrupt(level=InterruptLevel(int(level)), source=source, cause=cause)
 
 
 def test_level_2_preempts_level_4():
@@ -112,7 +112,7 @@ def test_exact_id_dedup():
     it.id = "fixed-id-1"
     assert d.fire(it) == "fixed-id-1"
     # Same id again → dropped.
-    again = Interrupt(level=4, source="t", cause="x", id="fixed-id-1")
+    again = Interrupt(level=InterruptLevel(4), source="t", cause="x", id="fixed-id-1")
     assert d.fire(again) is None
 
 

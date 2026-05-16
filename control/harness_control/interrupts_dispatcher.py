@@ -41,28 +41,28 @@ except Exception:  # pragma: no cover
 
         HARDWARE = 0
         SAFETY = 1
-        PEER = 2
+        PEER_ABORT = 2
         USER_ABORT = 3
-        FAULT = 4
-        TASK_FAIL = 5
+        SYSTEM_FAULT = 4
+        TASK_FAILURE = 5
         TASK_SUCCESS = 6
         USER_DIRECTIVE = 7
         PEER_TURN = 8
-        PLAN_AMEND = 9
+        PLAN_AMENDMENT = 9
 
     @dataclass
     class Interrupt:  # type: ignore[no-redef]
         """Local shim of the Spine Interrupt dataclass."""
 
-        level: int
-        source: str
-        cause: str
-        cause_hash: str = ""
+        level: int = 0
+        source: str = ""
+        cause: str = ""
+        cause_hash: str | None = None
         id: str = ""
         decel_profile: str | None = None
         exit_mode: str | None = None
-        meta: dict = field(default_factory=dict)
-        ts: float = field(default_factory=time.time)
+        state: dict = field(default_factory=dict)
+        recovery: dict | None = None
 
     class InterruptDispatcher:  # type: ignore[no-redef]
         """Local shim Protocol."""
@@ -87,18 +87,18 @@ except Exception:  # pragma: no cover
         return f"int-{int(time.time() * 1000)}-{_counter[0]:06d}"
 
 
-# Exit-mode -> profile defaults (§35.1).
+# Exit-mode -> profile defaults (§35.1). Values are Spine DecelProfile literals.
 _DEFAULT_PROFILE_FOR_LEVEL: dict[int, str] = {
-    0: "brake_max",
+    0: "max_torque_brake",
     1: "smooth_50ms",
     2: "smooth_50ms",
     3: "decel_200ms",
-    4: "retreat",
-    5: "retreat",
-    6: "settle",
-    7: "settle",
-    8: "settle",
-    9: "none",
+    4: "retreat_to_safe",
+    5: "retreat_to_safe",
+    6: "settle_chunk",
+    7: "settle_chunk",
+    8: "settle_chunk",
+    9: "no_decel",
 }
 
 _DEFAULT_EXIT_FOR_LEVEL: dict[int, str] = {
@@ -136,6 +136,15 @@ def _hash_cause(cause: str) -> str:
 
 # ---------- Deceleration profile generators (§35.3) ---------------------
 
+# Friendly aliases for decel_target() callers; map to canonical profile keys.
+_PROFILE_ALIASES: dict[str, str] = {
+    "brake_max": "max_torque_brake",
+    "retreat": "retreat_to_safe",
+    "settle": "settle_chunk",
+    "none": "no_decel",
+}
+
+
 def decel_target(
     profile: str,
     q_now: list[float],
@@ -145,7 +154,8 @@ def decel_target(
     retreat_traj: Callable[[float], list[float]] | None = None,
 ) -> list[float]:
     """Compute the deceleration target for the given profile."""
-    if profile == "brake_max":
+    p = _PROFILE_ALIASES.get(profile, profile)
+    if p == "max_torque_brake":
         # Clamp to zero velocity using max decel; simple kinematic step.
         out: list[float] = []
         for q, qd in zip(q_now, qd_now):
@@ -154,19 +164,19 @@ def decel_target(
             d = (qd * qd) / (2.0 * j_max_decel) if j_max_decel > 0 else 0.0
             out.append(q + sign * d)
         return out
-    if profile == "smooth_50ms":
+    if p == "smooth_50ms":
         return _cubic_ease_to_zero(q_now, qd_now, duration_ms=50.0, t_ms=t_ms_since_trigger)
-    if profile == "decel_200ms":
+    if p == "decel_200ms":
         return _cubic_ease_to_zero(q_now, qd_now, duration_ms=200.0, t_ms=t_ms_since_trigger)
-    if profile == "retreat":
+    if p == "retreat_to_safe":
         if retreat_traj is not None:
             return list(retreat_traj(t_ms_since_trigger))
         # Default: hold pose (no precomputed retreat).
         return list(q_now)
-    if profile == "settle":
+    if p == "settle_chunk":
         # Drift to zero velocity over 500 ms (end of chunk horizon).
         return _cubic_ease_to_zero(q_now, qd_now, duration_ms=500.0, t_ms=t_ms_since_trigger)
-    if profile == "none":
+    if p == "no_decel":
         return list(q_now)
     raise InterruptError(f"unknown decel profile: {profile!r}")
 
@@ -270,7 +280,7 @@ class Dispatcher(InterruptDispatcher):
         """Submit an interrupt. Returns its id, or None if deduped/refused."""
         if not getattr(interrupt, "id", ""):
             interrupt.id = new_interrupt_id()
-        if not getattr(interrupt, "cause_hash", ""):
+        if not getattr(interrupt, "cause_hash", None):
             interrupt.cause_hash = _hash_cause(getattr(interrupt, "cause", ""))
         if not getattr(interrupt, "decel_profile", None):
             interrupt.decel_profile = _DEFAULT_PROFILE_FOR_LEVEL.get(

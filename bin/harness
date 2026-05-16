@@ -20,6 +20,7 @@ commands:
   shell                   add `source env.sh` to ~/.zshrc and ~/.bashrc
   refs <sub>              manage VCS reference imports: list | sync | add | path
   mounts <sub>            manage local symlink mounts:  list | link | add | path
+  ollama <sub>            manage local Ollama container: up | down | status | pull | shell | logs | url
   doctor                  sanity-check the install; non-zero exit on problems
   path                    print the harness root
   help                    this message
@@ -42,6 +43,7 @@ case "$cmd" in
   shell)   exec bash "$LIB/shell.sh" "$@" ;;
   refs)    exec bash "$LIB/refs.sh" "$@" ;;
   mounts)  exec bash "$LIB/mounts.sh" "$@" ;;
+  ollama)  exec bash "$LIB/ollama.sh" "$@" ;;
   path)    echo "$ROOT"; exit 0 ;;
   install)
     target="${1:-}"

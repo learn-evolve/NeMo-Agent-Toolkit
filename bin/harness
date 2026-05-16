@@ -21,7 +21,14 @@ commands:
   refs <sub>              manage VCS reference imports: list | sync | add | path
   mounts <sub>            manage local symlink mounts:  list | link | add | path
   ollama <sub>            manage local Ollama container: up | down | status | pull | shell | logs | url
+  redis  <sub>            manage local Redis container:  up | down | status | ping | shell | logs | url
   exp <sub>               run experiments: list | plan | show | consolidate | run | eval
+  up [--no-ros] [--no-agents] [<comp>]   bring stack up (redis -> ollama -> obs_bridge -> agents)
+  down [<comp>]           stop the stack (or one component)
+  status                  per-component state table (or `harness status detect` for installs)
+  restart <comp>          stop+start one component
+  logs <comp> [--tail N]  view logs for one component
+  agents <sub>            wrap innate-os agents:         list | start | stop | status
   doctor                  sanity-check the install; non-zero exit on problems
   path                    print the harness root
   help                    this message
@@ -38,14 +45,28 @@ EOF
 cmd="${1:-help}"; shift || true
 
 case "$cmd" in
-  status)  exec bash "$LIB/detect.sh" ;;
+  status)
+    # If first arg is "detect", route to the old detect.sh; otherwise show
+    # the stack-component table from up.sh.
+    if [ "${1:-}" = detect ]; then
+      shift; exec bash "$LIB/detect.sh" "$@"
+    fi
+    exec bash "$LIB/up.sh" status "$@"
+    ;;
+  detect)  exec bash "$LIB/detect.sh" "$@" ;;
   setup)   exec bash "$ROOT/setup.sh" "$@" ;;
   link)    exec bash "$LIB/link.sh" "$@" ;;
   shell)   exec bash "$LIB/shell.sh" "$@" ;;
   refs)    exec bash "$LIB/refs.sh" "$@" ;;
   mounts)  exec bash "$LIB/mounts.sh" "$@" ;;
   ollama)  exec bash "$LIB/ollama.sh" "$@" ;;
+  redis)   exec bash "$LIB/redis.sh" "$@" ;;
   exp)     exec bash "$LIB/exp.sh" "$@" ;;
+  up)      exec bash "$LIB/up.sh" up "$@" ;;
+  down)    exec bash "$LIB/up.sh" down "$@" ;;
+  restart) exec bash "$LIB/up.sh" restart "$@" ;;
+  logs)    exec bash "$LIB/up.sh" logs "$@" ;;
+  agents)  exec bash "$LIB/up.sh" agents "$@" ;;
   path)    echo "$ROOT"; exit 0 ;;
   install)
     target="${1:-}"

@@ -20,6 +20,7 @@ dependencies = [
     "Pillow>=10.0",
     "redis>=5,<6",
     "paho-mqtt>=2,<3",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
@@ -30,9 +31,17 @@ test = [
 urdf = [
     "yourdfpy>=0.0.50",
 ]
+cloud = [
+    "anthropic>=0.40",
+]
 
 [tool.setuptools]
-packages = ["harness_control", "harness_control.swarm"]
+packages = [
+    "harness_control",
+    "harness_control.swarm",
+    "harness_control.prompts",
+    "harness_control.cloud_clients",
+]
 
 [tool.setuptools.package-data]
 harness_control = ["py.typed"]

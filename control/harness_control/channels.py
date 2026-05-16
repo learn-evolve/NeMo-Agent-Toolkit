@@ -107,3 +107,7 @@ INTERRUPT_FIRED = EVT_INTERRUPT_FIRED
 INTERRUPT_PROGRESSED = EVT_INTERRUPT_PROGRESSED
 INTERRUPT_RESOLVED = EVT_INTERRUPT_RESOLVED
 OBS_IMAGE_PREFIX = "obs.image"  # namespace; .cam_N appended at publish time
+
+# Additional swarm aliases used by innate-os/agents/role_agent.py
+SWARM_ROLE_ACCEPT = SWARM_ROLE_GRANTED              # alias — same channel
+SWARM_TURN_START = "swarm.turn.start"               # peer "your turn" signal

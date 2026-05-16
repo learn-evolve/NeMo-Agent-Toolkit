@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness-evolution"
+version = "0.1.0"
+description = "Evolution agents: Claude streaming planner + consolidator + offline stub."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Innate Inc." }]
+license = { text = "Proprietary" }
+dependencies = [
+    "anthropic>=0.40",
+    "pydantic>=2.6",
+    "gitpython>=3.1",
+    "harness-control",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[tool.setuptools]
+packages = ["harness_evolution", "harness_evolution.prompts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness-control"
+version = "0.1.0"
+description = "Spine package for the learning-harness: schemas, contracts, channels, config, in-memory test bus."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{name = "Innate Inc."}]
+license = {text = "Proprietary"}
+dependencies = [
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "msgspec>=0.18",
+    "python-ulid>=2.2",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools]
+packages = ["harness_control"]
+
+[tool.setuptools.package-data]
+harness_control = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

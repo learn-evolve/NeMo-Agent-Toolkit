@@ -15,11 +15,12 @@ from typing import Any, Callable, Optional
 
 try:
     from harness_control.channels import (
-        ACT_CMD, ACT_CHUNK, EVT_LOG, OBS_PROPRIO,
+        ACT_ALL, ACT_CMD, ACT_CHUNK, EVT_LOG, OBS_PROPRIO,
     )
 except Exception:  # pragma: no cover - Spine may not be present yet
     ACT_CMD = "act.cmd"
     ACT_CHUNK = "act.chunk"
+    ACT_ALL = "act.*"
     EVT_LOG = "evt.log"
     OBS_PROPRIO = "obs.proprio"
 
@@ -62,21 +63,25 @@ class FakeRobotConsumer:
         self._seq = 0
         self._t0: Optional[float] = None
         self._unsubs: list[Any] = []
+        self._psub_queue: Any = None
 
     # -- lifecycle -----------------------------------------------------------
 
     def start(self) -> None:
         """Subscribe to act.* on the bus (sync if supported; else poll thread)."""
         self._t0 = self._clock()
-        if not self._try_subscribe():
-            self._stop.clear()
-            self._thread = threading.Thread(
-                target=self._poll_loop, daemon=True, name="fake-robot",
-            )
-            self._thread.start()
+        if self._try_subscribe():
+            return
+        if self._try_psubscribe():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._poll_loop, daemon=True, name="fake-robot",
+        )
+        self._thread.start()
 
     def stop(self, timeout_s: float = 2.0) -> None:
-        """Tear down subscriptions / polling thread."""
+        """Tear down subscriptions / polling thread; drain pending psub messages."""
         self._stop.set()
         for u in self._unsubs:
             try:
@@ -87,6 +92,13 @@ class FakeRobotConsumer:
         if self._thread is not None:
             self._thread.join(timeout=timeout_s)
             self._thread = None
+        # Drain anything that landed in the psubscribe queue between the last
+        # poll tick and stop() returning, so synchronous tests see every msg.
+        q = self._psub_queue
+        if q is not None:
+            while q:
+                self._dispatch_one(q)
+            self._psub_queue = None
 
     # -- handlers ------------------------------------------------------------
 
@@ -135,6 +147,50 @@ class FakeRobotConsumer:
         if h2 is not None:
             self._unsubs.append(h2)
         return True
+
+    def _try_psubscribe(self) -> bool:
+        """psubscribe to act.* and run a thread that drains the subscriber queue."""
+        psub = getattr(self.bus, "psubscribe", None)
+        if psub is None:
+            return False
+        try:
+            psub(ACT_ALL)
+        except Exception:
+            return False
+        # InMemoryBus appends a _Subscriber to bus._subs; grab the queue ref.
+        subs_list = getattr(self.bus, "_subs", None)
+        if not subs_list:
+            return False
+        subscriber = subs_list[-1]
+        queue = getattr(subscriber, "queue", None)
+        if queue is None:
+            return False
+        self._psub_queue = queue
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._drain_queue, args=(queue,), daemon=True, name="fake-robot",
+        )
+        self._thread.start()
+        return True
+
+    def _drain_queue(self, queue: Any) -> None:
+        """Pop (channel, payload) from `queue` and dispatch to act handlers."""
+        while not self._stop.is_set():
+            if not queue:
+                time.sleep(0.001)
+                continue
+            self._dispatch_one(queue)
+
+    def _dispatch_one(self, queue: Any) -> None:
+        """Pop one entry from `queue` and route it to the correct handler."""
+        try:
+            channel, payload = queue.popleft()
+        except IndexError:
+            return
+        if channel == ACT_CMD:
+            self.on_act_cmd(channel, payload)
+        elif channel == ACT_CHUNK:
+            self.on_act_chunk(channel, payload)
 
     def _poll_loop(self) -> None:
         """Drain bus via .recv()/.poll() if subscribe wiring is unavailable."""

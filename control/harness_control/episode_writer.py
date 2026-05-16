@@ -34,6 +34,8 @@ except Exception:  # pragma: no cover - Spine may not be present at import time
 
 
 # Canonical dataset paths (planning §8.6 — match innate-os/skills/wave/episode_0.h5).
+# NOTE: HDF5 keys use `camera_1` (innate-os format) while bus channels use
+# `cam_1` (§5.2). Both are intentional; do NOT "fix" this drift.
 DS_ACTION = "action"
 DS_QPOS = "observations/qpos"
 DS_QVEL = "observations/qvel"

@@ -1,0 +1,7 @@
+# build artifacts from editable installs / wheels
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/

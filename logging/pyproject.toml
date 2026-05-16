@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harness-logging"
+version = "0.1.0"
+description = "Logging tee + sinks (JSONL, W&B, HF, rosbag) for the learning harness."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "innate-inc" }]
+license = { text = "Proprietary" }
+dependencies = [
+    "msgspec>=0.18",
+    "pyarrow>=14",
+    "pydantic>=2.5",
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+# All cloud sinks are LAZY imports — they are not required to run the core tee.
+wandb = ["wandb>=0.16"]
+hf = ["huggingface_hub>=0.20"]
+b2 = ["b2sdk>=2.0"]
+test = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.23",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["harness_logging*"]
+
+[tool.setuptools.package-data]
+harness_logging = ["schema.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

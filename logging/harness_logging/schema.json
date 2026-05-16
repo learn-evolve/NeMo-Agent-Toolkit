@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LogEntry",
+  "description": "Harness log line per planning.md §8.7 + §32.2 (fixed slots).",
+  "type": "object",
+  "required": ["ts", "level", "comp", "event", "trial_id", "seq", "data"],
+  "additionalProperties": false,
+  "properties": {
+    "ts": {
+      "type": "string",
+      "description": "ISO-8601 UTC timestamp.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "level": {
+      "type": "string",
+      "enum": ["debug", "info", "warn", "error"]
+    },
+    "comp": {
+      "type": "string",
+      "minLength": 1
+    },
+    "event": {
+      "type": "string",
+      "description": "Dotted event name, e.g. trial.success.",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "trial_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "exp_id": {
+      "type": ["string", "null"]
+    },
+    "plan_id": {
+      "type": ["string", "null"]
+    },
+    "plan_ver": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "chunk_id": {
+      "type": ["string", "null"]
+    },
+    "target": {
+      "type": ["object", "null"],
+      "properties": {
+        "kind": { "type": "string" },
+        "vec": { "type": "array" }
+      },
+      "additionalProperties": true
+    },
+    "safety": {
+      "type": ["object", "null"],
+      "properties": {
+        "verdict": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "obs_age_ms": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "llm_in_flight": {
+      "type": ["boolean", "null"]
+    },
+    "data": {
+      "type": "object"
+    }
+  }
+}

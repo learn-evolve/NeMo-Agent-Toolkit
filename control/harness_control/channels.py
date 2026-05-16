@@ -96,3 +96,14 @@ CTL_ALL = "ctl.*"
 EVT_ALL = "evt.*"
 SWARM_ALL = "swarm.*"
 INTERRUPT_ALL = "ctl.interrupt.*"
+
+# Aliases requested by Phase-1 work agents. The EVT_ prefix in this module marks
+# "event class" topics per §32.1; downstream code often uses the un-prefixed
+# name. Both refer to the same channel string.
+CORD_WARN = EVT_CORD_WARN
+CORD_ABORT = EVT_CORD_ABORT
+CORD_RESET = EVT_CORD_RESET
+INTERRUPT_FIRED = EVT_INTERRUPT_FIRED
+INTERRUPT_PROGRESSED = EVT_INTERRUPT_PROGRESSED
+INTERRUPT_RESOLVED = EVT_INTERRUPT_RESOLVED
+OBS_IMAGE_PREFIX = "obs.image"  # namespace; .cam_N appended at publish time

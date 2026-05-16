@@ -330,7 +330,7 @@ class InterruptLevel(IntEnum):
 class Interrupt(_Frozen):
     """An interrupt event (§35.10). `id` links fired/progressed/resolved."""
 
-    id: str
+    id: str = Field(default_factory=lambda: __import__("harness_control.ids", fromlist=["new_interrupt_id"]).new_interrupt_id())
     level: InterruptLevel
     source: str
     cause: str
@@ -430,6 +430,26 @@ class SafetyVerdict(_Frozen):
     verdict: SafetyVerdictKind
     reason: str | None = None
     clipped_vec: list[float] | None = None
+
+    @classmethod
+    def ok(cls, reason: str | None = None) -> "SafetyVerdict":
+        """Build a `verdict='ok'` SafetyVerdict."""
+        return cls(verdict="ok", reason=reason)
+
+    @classmethod
+    def warn(cls, reason: str | None = None) -> "SafetyVerdict":
+        """Build a `verdict='warn'` SafetyVerdict."""
+        return cls(verdict="warn", reason=reason)
+
+    @classmethod
+    def abort(cls, reason: str | None = None, clipped_vec: list[float] | None = None) -> "SafetyVerdict":
+        """Build a `verdict='abort'` SafetyVerdict."""
+        return cls(verdict="abort", reason=reason, clipped_vec=clipped_vec)
+
+    @classmethod
+    def clip(cls, clipped_vec: list[float], reason: str | None = None) -> "SafetyVerdict":
+        """Build a `verdict='clip'` SafetyVerdict with a fallback target."""
+        return cls(verdict="clip", reason=reason, clipped_vec=clipped_vec)
 
 
 class CordState(_Frozen):

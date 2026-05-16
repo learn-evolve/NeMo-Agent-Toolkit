@@ -42,3 +42,6 @@ innate-docs
 *~
 .DS_Store
 
+# --- claude code worktrees and sub-agent transcripts ---
+.claude/
+

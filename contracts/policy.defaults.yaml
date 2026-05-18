@@ -1,0 +1,52 @@
+# Default policy parameters. Skills/agents load this and may be overridden
+# per-trial via TrialSpec.conditions or per-env via HARNESS_* vars.
+
+trial:
+  max_attempts: 3
+  attempt_timeout_s: 30
+  trial_timeout_s: 120
+  perturb_xy_m: 0.02
+  perturb_yaw_rad: 0.05
+  retreat_m: 0.05
+  llm_hint_after: 2
+
+mid:
+  plan_amend_hz: 2.0
+  ollama_url: http://localhost:11434
+  ollama_model: llama3.1:8b-instruct-q4_K_M
+  buffer_log_lines: 32
+  buffer_obs_seconds: 4.0
+  json_grammar: true
+  drop_in_flight_on_new_tick: true
+  cot_stream_to_annotate: true
+
+high:
+  claude_model: claude-opus-4-7
+  claude_max_tokens: 8192
+  cache_control: ephemeral
+  cot_stream_to_annotate: true
+  triggers:
+    plan_when_no_plan: true
+    plan_on_rejected_streak: 3
+    skill_author_on_failure_streak: 5
+    postmortem_every_trial: true
+
+executor:
+  amend_schema_ref: contracts/events.yaml#PlanAmend
+  reject_when_no_target: true
+
+episode_close:
+  wait_for_postmortem_s: 5
+  hf:
+    enabled_default: true             # opt out via HARNESS_HF_OFF=1
+    namespace_env: HF_NAMESPACE
+    namespace_default: innate-inc
+    repo_template: "skill-{skill}-episodes"
+    commit_template: "exp-{exp_id} trial-{trial_id}"
+    token_env: HF_TOKEN
+
+log_stream:
+  episode_root_env: HARNESS_RUNS_ROOT
+  episode_root_default: runs
+  flush_every_s: 1.0
+  h5_chunk: 32

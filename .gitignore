@@ -31,9 +31,11 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# --- cross-mounts (these are symlinks, not data we own) ---
+# --- cross-mounts (symlinks at top level — not data we own) ---
 innate-os
-innate-docs
+
+# --- vendored upstream clones (each is its own git repo) ---
+vendor/
 
 # --- editor cruft ---
 .vscode/

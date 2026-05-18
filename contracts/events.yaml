@@ -1,0 +1,72 @@
+# evt.log event names + payload shapes. Every entry on the evt.log channel
+# wraps one of these as its `event` + `data` fields, per log_entry.schema.json.
+
+events:
+
+  # ──────────── Orchestrator (low-ingest) ────────────
+  low.ingest.started:    { data: { exp_id: str, pid: int, route_count: int } }
+  low.ingest.stopped:    { data: { reason: str } }
+  low.ingest.route:      { data: { channel: str, targets: [str] } }
+  low.ingest.streak:     { data: { event: str, count: int, target: str } }
+  low.ingest.spawn:      { data: { agent: str, pid: int } }
+  low.ingest.spawn_failed: { data: { agent: str, error: str } }
+
+  # ──────────── Logger (log-stream) ────────────
+  log.stream.trial_open:  { data: { trial_id: str, exp_id: str, path: str } }
+  log.stream.trial_close: { data: { trial_id: str, outcome: str, n_events: int } }
+  log.stream.write_failed: { data: { trial_id: "str?", sink: str, error: str } }
+
+  # ──────────── Executor (low-executor) ────────────
+  exec.cmd:               { data: { kind: str, source: "str?" } }
+  exec.amend.applied:     { data: { trace_id: str, op: str } }
+  exec.amend.rejected:    { data: { trace_id: str, op: str, reason: str } }
+  exec.schema.invalid:    { data: { channel: str, error: str } }
+
+  # ──────────── Episode close ────────────
+  episode.push.start:     { data: { trial_dir: str, repo_id: str } }
+  episode.pushed:         { data: { trial_dir: str, url: "str?", commit: "str?" } }
+  episode.push.skipped:   { data: { trial_dir: str, reason: str } }
+  episode.push.failed:    { data: { trial_dir: str, error: str } }
+
+  # ──────────── LLM tiers ────────────
+  llm.call:               { data: { tier: str, model: str, latency_s: float, tokens_in: "int?", tokens_out: "int?" } }
+  llm.invalid:            { data: { tier: str, error: str } }
+  llm.dropped:            { data: { tier: str, reason: str } }
+  llm.cache_hit:          { data: { tier: str, ratio: float } }
+
+  # ──────────── Plan / amendment ────────────
+  plan.amend.proposed:    { data: { trace_id: str, op: str, target: str } }
+  plan.amend.applied:     { data: { trace_id: str, op: str } }
+  plan.amend.rejected:    { data: { trace_id: str, op: str, reason: str } }
+  plan.replanned:         { data: { exp_id: str, plan_id: str, trigger: str } }
+
+  # ──────────── Trial lifecycle (logged copies of ctl.trial.*) ────────────
+  trial.start:            { data: { trial_id: str, exp_id: str, skill: str } }
+  trial.stop:             { data: { trial_id: str, outcome: str } }
+  trial.attempt.start:    { data: { trial_id: str, attempt: int } }
+  trial.attempt.end:      { data: { trial_id: str, attempt: int, outcome: str } }
+  trial.adjusted:         { data: { trial_id: str, by: str, change: object } }
+
+  # ──────────── Skill authoring ────────────
+  skill.authored:         { data: { name: str, path: str, by: str } }
+  skill.test.start:       { data: { name: str } }
+  skill.test.end:         { data: { name: str, passed: bool, summary: "str?" } }
+
+  # ──────────── Mid-tier health ────────────
+  mid.dropped:            { data: { reason: str } }
+  mid.proposed:           { data: { trace_id: str, op: str } }
+
+
+# JSONSchema for the PlanAmend value emitted by mid-corrector (and any
+# other plan-amend producer). Validated by low-executor before applying.
+PlanAmend:
+  type: object
+  required: [trace_id, tier, op, target]
+  properties:
+    trace_id: { type: string }
+    tier:     { type: string, enum: ["mid", "high"] }
+    op:       { type: string, enum: ["adjust_param", "swap_skill", "abort"] }
+    target:   { type: string }
+    value:    {}
+    rationale: { type: string }
+  additionalProperties: false

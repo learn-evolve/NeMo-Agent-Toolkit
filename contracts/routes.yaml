@@ -1,0 +1,94 @@
+# channel-glob → list of targets. Consumed by low-ingest/skill.py.
+#
+# Targets:
+#   - plain name:                in-process call into the named skill/agent
+#   - "<name>:buffer":           append payload to a rolling in-process buffer
+#                                that the named agent reads on its next tick
+#   - spawn:<agent>:             start the agent as a subprocess if not running
+#   - on-streak {count,target}:  when N consecutive matching msgs arrive,
+#                                invoke target (resets counter on non-match)
+#   - if-no-plan: <agent>:       invoke target only if runs/plans/<exp>.json
+#                                does not exist
+#
+# Order in each list = invocation order.
+
+routes:
+
+  "obs.*":
+    - log-stream
+    - mid-corrector:buffer
+
+  "act.*":
+    - log-stream
+
+  "evt.log":
+    - log-stream
+    - mid-corrector:buffer
+
+  "evt.annotate":
+    - log-stream
+
+  "evt.interrupt.*":
+    - log-stream
+
+  "evt.attempt.failure":
+    - log-stream
+    - on-streak: { count: 5, target: high-skill-author }
+
+  "ctl.trial.start":
+    - log-stream
+    - if-no-plan: high-planner
+
+  "ctl.trial.go":
+    - log-stream
+
+  "ctl.trial.stop":
+    - log-stream
+    - high-postmortem
+    - episode-close
+
+  "ctl.trial.result":
+    - log-stream
+    - mid-corrector
+    - mid-skill-tester
+
+  "ctl.plan.amend":
+    - log-stream
+    - low-executor
+
+  "ctl.plan.applied":
+    - log-stream
+
+  "ctl.plan.rejected":
+    - log-stream
+    - on-streak: { count: 3, target: high-planner }
+
+  "ctl.plan.current":
+    - log-stream
+    - mid-corrector:buffer
+
+  "swarm.*":
+    - log-stream
+
+# Where each named target lives. low-ingest uses this to invoke
+# in-process (skills via importlib of skill.py:handle) or via subprocess
+# (agents via `python <path>/agent.py serve`).
+#
+# Paths are resolved against the user's home for skills/agents (the
+# auto-discovery roots), so ${HOME}/skills/<name>/skill.py picks up
+# whatever is currently checked out in the marswhite-/marsblack- repos.
+# Fall back to ${HOME}/agents and ${HOME}/skills if the env vars are
+# unset (see lib/learn/learn.sh).
+target_roots:
+  skill: ${HARNESS_SKILLS_ROOT:-${HOME}/skills}
+  agent: ${HARNESS_AGENTS_ROOT:-${HOME}/agents}
+
+targets:
+  log-stream:        { kind: skill, name: log-stream,        mode: in_process }
+  low-executor:      { kind: skill, name: low-executor,      mode: in_process }
+  episode-close:     { kind: skill, name: episode-close,     mode: in_thread }
+  mid-corrector:     { kind: agent, name: mid-corrector,     mode: subprocess }
+  mid-skill-tester:  { kind: agent, name: mid-skill-tester,  mode: subprocess }
+  high-planner:      { kind: agent, name: high-planner,      mode: subprocess }
+  high-postmortem:   { kind: agent, name: high-postmortem,   mode: subprocess }
+  high-skill-author: { kind: agent, name: high-skill-author, mode: subprocess }

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/skill_version.schema.json",
+  "title": "SkillVersion",
+  "description": "Metadata for one version of a skill. Skills live at ~/skills/<name>/skill.py (the current production version) and ~/skills/<name>/versions/v<NNN>/skill.py (historical versions). This schema describes the per-version manifest.json the rewrite/author agents emit, and the leaderboard.jsonl rows that rate them.",
+  "type": "object",
+  "required": ["skill", "version", "ts", "author"],
+  "properties": {
+    "skill": {
+      "type": "string",
+      "description": "Skill name — must match ~/skills/<skill>/."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^v[0-9]{3,}$",
+      "description": "Zero-padded version identifier, e.g. v001, v042."
+    },
+    "ts": {
+      "type": "number"
+    },
+    "author": {
+      "type": "object",
+      "required": ["tier", "agent"],
+      "properties": {
+        "tier": { "type": "string", "enum": ["mid", "high", "human"] },
+        "agent": { "type": "string" },
+        "model": { "type": "string" }
+      }
+    },
+    "parent_version": {
+      "type": ["string", "null"],
+      "description": "Version this rewrite derived from, or null for the first version."
+    },
+    "based_on_trials": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Trial IDs whose results informed this rewrite. Lets the wrap-up agent show provenance."
+    },
+    "diff_summary": {
+      "type": "string",
+      "description": "One-paragraph summary of what changed vs parent_version."
+    },
+    "takeaways": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Lessons learned that drove this version. Surfaced in SKILL.md."
+    },
+    "rating": {
+      "type": ["object", "null"],
+      "description": "Empirical performance, written by the wrap-up agent after running this version.",
+      "properties": {
+        "n_trials": { "type": "integer" },
+        "n_success": { "type": "integer" },
+        "success_rate": { "type": "number" },
+        "median_attempt_s": { "type": "number" },
+        "notes": { "type": "string" }
+      }
+    }
+  },
+  "additionalProperties": false
+}

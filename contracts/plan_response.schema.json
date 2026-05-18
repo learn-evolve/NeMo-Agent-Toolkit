@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/plan_response.schema.json",
+  "title": "PlanResponse",
+  "description": "Output of the high-tier planner. A list of TrialSpecs, each a chain of skill invocations with expected outcomes. The orchestrator publishes one ctl.trial.start per trial; the chain steps are issued sequentially with each step's success_criteria checked before advancing.",
+  "type": "object",
+  "required": ["plan_id", "exp_id", "trials"],
+  "properties": {
+    "plan_id": {
+      "type": "string",
+      "description": "Stable identifier for this plan. Used as the commit message tag for the HF push and as the dirname under runs/plans/."
+    },
+    "exp_id": {
+      "type": "string"
+    },
+    "rationale": {
+      "type": "string",
+      "description": "High-level reasoning for the overall plan shape. The per-trial rationale lives on each trial."
+    },
+    "trials": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["trial_id", "skill_chain"],
+        "properties": {
+          "trial_id": {
+            "type": "string",
+            "description": "Form: <exp_id>-NNNN, zero-padded."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Per-trial restatement of what this attempt is trying to prove or explore."
+          },
+          "skill_chain": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Ordered list of skill invocations. Each step's success_criteria gates advancement to the next.",
+            "items": {
+              "type": "object",
+              "required": ["skill", "params"],
+              "properties": {
+                "skill": { "type": "string" },
+                "skill_version": { "type": "string" },
+                "params": { "type": "object" },
+                "expected": {
+                  "type": "object",
+                  "description": "Expected end state — e.g. {'base_pose.x': 1.0, 'gripper.held': true}.",
+                  "additionalProperties": true
+                },
+                "success_criteria": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "timeout_s": { "type": "integer", "minimum": 1, "default": 30 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "conditions": {
+            "type": "object",
+            "description": "Trial-level overrides for the policy (perturbations, start pose, lighting, etc.).",
+            "additionalProperties": true
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why this trial is interesting — what hypothesis it tests or what region of param space it probes."
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 60,
+            "description": "Whole-trial wall-clock budget."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

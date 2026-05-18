@@ -1,0 +1,79 @@
+# config.yaml — openevolve config for the BT-orchestration plan project.
+# The LLM is driven by the local Claude-CLI shim (harness claude-shim).
+
+max_iterations: 10
+checkpoint_interval: 5
+random_seed: 42
+log_level: "INFO"
+
+# We evolve a markdown document — diff-based works since openevolve's
+# differ is text-based, not language-aware.
+diff_based_evolution: true
+max_code_length: 40000
+
+# Plan-evolution rubric is multi-dimensional; combined_score is the mean.
+early_stopping_patience: null
+early_stopping_metric: "combined_score"
+
+llm:
+  # Point at the local Claude shim. `api_key` is required by the openai SDK
+  # but the shim does not check it — any non-empty value works.
+  api_base: "http://127.0.0.1:11435/v1"
+  api_key: "claude-cli-shim"
+
+  models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  evaluator_models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  temperature: 0.5
+  top_p: 0.95
+  max_tokens: 8000
+  timeout: 600
+  retries: 2
+  retry_delay: 4
+
+prompt:
+  system_message: |
+    You are a senior robotics + ML systems architect editing a *living plan
+    document* (markdown). Each iteration you receive the current document and
+    rubric metrics. Improve the plan so the rubric metrics rise. The plan must:
+
+      * keep sections: Goal, Existing pieces, Architecture, Tree taxonomy,
+        Evolution loop, Voice / runtime switching, Milestones, Failure modes;
+      * reference real artifacts on disk by exact path (~/skills/bt-runner,
+        ~/.learning-harness/contracts/bt.schema.json, etc.);
+      * use ROS 2 + BehaviorTree.CPP for the C++ BT layer;
+      * name the new BT ROS package WITHOUT colliding with the existing
+        Bluetooth `maurice_bt_provisioner` (use a different name);
+      * keep a fenced JSON code block showing a representative tree;
+      * keep 1500..5000 words.
+
+    Do not delete sections. Prefer specific file paths and bus channels
+    over hand-wavy prose.
+
+  evaluator_system_message: |
+    You are reviewing a plan document for completeness and specificity.
+    Score along the supplied rubric. Be strict.
+
+  num_top_programs: 2
+  num_diverse_programs: 1
+  use_template_stochasticity: true
+  include_artifacts: true
+
+database:
+  population_size: 30
+  archive_size: 10
+  num_islands: 2
+  elite_selection_ratio: 0.2
+  exploitation_ratio: 0.7
+  in_memory: true
+  log_prompts: true
+
+evaluator:
+  timeout: 30
+  parallel_evaluations: 1
+  cascade_thresholds: []

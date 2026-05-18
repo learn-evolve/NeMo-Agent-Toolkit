@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""test-cycle — quick smoke test of every skill and agent.
+
+For each `~/skills/<name>/skill.py` and `~/agents/<name>/agent.py`:
+
+  1. Parse the file's AST and check the module docstring has the three
+     required markers: `Success:`, `Failure:`, `Metrics:`. These tell a
+     calling agent what counts as pass/fail and which validators define
+     it.
+  2. Import the module (catches syntax errors and missing deps).
+  3. Check the module imports `harness.narration.Narration`. Without it
+     the function cannot stream what it is doing.
+  4. If the module exposes a `main()` taking argv, invoke it with
+     `['--help']` (most have argparse). Otherwise note "no CLI".
+  5. If Redis is reachable AND the module has a `Server` class with
+     `run()` + `stop()`, spawn it as a subprocess in `serve` mode for
+     ~1s and count `swarm.narration.text` messages that arrive. Kill it
+     with SIGTERM.
+
+Exits 0 if every required check passes, non-zero otherwise. Prints a
+final table.
+
+Honors `HARNESS_SKILLS_ROOT` and `HARNESS_AGENTS_ROOT`. Path-walks the
+harness's pylib/ so it imports the same `harness.*` package the skills
+and agents will at runtime.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+HARNESS_ROOT = Path(os.environ.get(
+    "HARNESS_ROOT", Path.home() / ".learning-harness")).resolve()
+SKILLS_ROOT = Path(os.environ.get(
+    "HARNESS_SKILLS_ROOT", Path.home() / "skills")).resolve()
+AGENTS_ROOT = Path(os.environ.get(
+    "HARNESS_AGENTS_ROOT", Path.home() / "agents")).resolve()
+HARNESS_PY = HARNESS_ROOT / "share" / "lib" / "python"
+
+if str(HARNESS_PY) not in sys.path and HARNESS_PY.is_dir():
+    sys.path.insert(0, str(HARNESS_PY))
+
+import re
+
+# Accept "Success:", "Failure:", "Metrics:" with optional parenthetical
+# qualifier (e.g. "Metrics (narrated):"). Case-sensitive — these are
+# section headers, not free-form prose.
+_DOC_MARKER_RES = (
+    re.compile(r"\bSuccess(?:\s*\([^)]+\))?:"),
+    re.compile(r"\bFailure(?:\s*\([^)]+\))?:"),
+    re.compile(r"\bMetrics(?:\s*\([^)]+\))?:"),
+)
+REDIS_URL = os.environ.get("HARNESS_REDIS_URL", "redis://127.0.0.1:6379/0")
+
+
+# ---------- low-level probes ----------
+
+
+def check_module_docstring(py_path: Path) -> Tuple[bool, str]:
+    """Parse the AST, verify module docstring has Success/Failure/Metrics."""
+    try:
+        tree = ast.parse(py_path.read_text(), filename=str(py_path))
+    except SyntaxError as exc:
+        return False, f"syntax error: {exc.msg} (line {exc.lineno})"
+    doc = ast.get_docstring(tree)
+    if not doc:
+        return False, "no module docstring"
+    missing = [r.pattern for r in _DOC_MARKER_RES if not r.search(doc)]
+    if missing:
+        return False, f"missing markers: {missing}"
+    return True, "ok"
+
+
+def try_import(py_path: Path, mod_name: str):
+    """Import the .py file under a synthetic module name. Returns (mod, error)."""
+    try:
+        spec = importlib.util.spec_from_file_location(mod_name, py_path)
+        if spec is None or spec.loader is None:
+            return None, "spec_from_file_location returned None"
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        return mod, None
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def check_narration_imported(mod) -> Tuple[bool, str]:
+    """The module exposed `Narration` after import (via our shim)."""
+    if hasattr(mod, "Narration"):
+        return True, "ok"
+    return False, "Narration not imported"
+
+
+def try_help(py_path: Path, timeout_s: float = 5.0) -> Tuple[bool, str]:
+    """Run the file with --help. Returns (ok, line) where line is the first
+    non-empty stdout/stderr line so failures are easy to read."""
+    env = {**os.environ, "PYTHONPATH": f"{HARNESS_PY}:{os.environ.get('PYTHONPATH','')}"}
+    try:
+        cp = subprocess.run(
+            [sys.executable, str(py_path), "--help"],
+            capture_output=True, text=True, timeout=timeout_s, env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"timeout after {timeout_s}s"
+    out = (cp.stdout + cp.stderr).strip().splitlines()
+    first = next((ln for ln in out if ln.strip()), "")
+    if cp.returncode == 0:
+        return True, first or "no output"
+    # Some entry points have required subcommands; argparse exits 2 with
+    # 'arguments are required'. Count that as "argparse responded".
+    if "arguments are required" in (cp.stderr or "") and cp.returncode == 2:
+        return True, first or "argparse: subcommand required"
+    return False, f"rc={cp.returncode} | {first}"
+
+
+def redis_reachable() -> bool:
+    try:
+        import redis  # type: ignore[import-not-found]
+    except ImportError:
+        return False
+    try:
+        r = redis.Redis.from_url(REDIS_URL, decode_responses=True,
+                                  socket_connect_timeout=0.25)
+        r.ping()
+        return True
+    except Exception:
+        return False
+
+
+def _has_serve_loop(mod) -> bool:
+    """Detect whether the module has a long-running `serve` mode.
+
+    Agents follow the convention of exposing a class whose `.run()` method
+    blocks in a Redis pubsub loop. The class is most commonly called
+    `Server` (high-planner / high-postmortem / high-skill-author /
+    mid-skill-tester) but `mid-corrector` calls it `Corrector`. We accept
+    any top-level class with both `run` and `stop` methods.
+    """
+    import inspect
+    for _, obj in inspect.getmembers(mod, inspect.isclass):
+        if obj.__module__ != mod.__name__:
+            continue
+        if callable(getattr(obj, "run", None)) and callable(getattr(obj, "stop", None)):
+            return True
+    return False
+
+
+_SERVE_VERBS = ("serve", "run", "start")
+
+
+def serve_smoke(py_path: Path, name: str, duration_s: float = 1.0) -> Tuple[bool, str]:
+    """Spawn the file in its long-running mode and count narration heard.
+
+    Tries `serve`, then `run`, then `start` as the argparse subcommand
+    (different files use different verbs). For each verb, subscribes to
+    `swarm.narration.text`, spawns, listens up to `duration_s` for
+    messages whose `from == name`, then SIGTERMs the process group.
+    Returns on the first verb that produces narration; otherwise
+    reports the failure mode of the last verb tried.
+    """
+    import redis  # checked by caller
+
+    last_reason = "no verb accepted"
+    for verb in _SERVE_VERBS:
+        r = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+        ps = r.pubsub()
+        ps.subscribe("swarm.narration.text")
+
+        env = {**os.environ,
+               "PYTHONPATH": f"{HARNESS_PY}:{os.environ.get('PYTHONPATH', '')}"}
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, str(py_path), verb],
+                env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except Exception as exc:
+            last_reason = f"spawn failed: {type(exc).__name__}: {exc}"
+            try:
+                ps.close()
+            except Exception:
+                pass
+            continue
+
+        deadline = time.time() + duration_s
+        count = 0
+        seen_self = False
+        while time.time() < deadline:
+            msg = ps.get_message(timeout=0.1)
+            if not msg or msg.get("type") != "message":
+                # Bail early if the child has already exited (bad verb).
+                if proc.poll() is not None:
+                    break
+                continue
+            try:
+                payload = json.loads(msg["data"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if payload.get("from") == name:
+                count += 1
+                seen_self = True
+
+        # Clean up child.
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            ps.unsubscribe("swarm.narration.text")
+            ps.close()
+        except Exception:
+            pass
+
+        if seen_self:
+            return True, f"{count} narration events (verb={verb})"
+        # Inspect the child's stderr to decide whether to try the next verb.
+        try:
+            _, err = proc.communicate(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            err = b""
+        err_text = (err or b"").decode("utf-8", "replace").strip()
+        if "invalid choice" in err_text or "the following arguments are required" in err_text:
+            last_reason = f"verb={verb} rejected by argparse"
+            continue
+        last_reason = f"no narration heard (verb={verb})"
+        # Process is dead but didn't argparse-reject; don't try further
+        # verbs blindly — break.
+        break
+
+    return False, last_reason
+
+
+# ---------- driver ----------
+
+
+def discover(root: Path, leaf: str) -> List[Tuple[str, Path]]:
+    """[(name, file)] for each subdir of root containing leaf."""
+    if not root.is_dir():
+        return []
+    out = []
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        f = d / leaf
+        if f.is_file():
+            out.append((d.name, f))
+    return out
+
+
+def run_one(kind: str, name: str, path: Path,
+            with_serve: bool) -> Tuple[bool, dict]:
+    """Run all checks for one skill/agent. Returns (overall_ok, per_check_dict)."""
+    out: dict = {}
+    overall = True
+
+    ok, why = check_module_docstring(path)
+    out["docstring"] = (ok, why)
+    if not ok:
+        overall = False
+
+    mod, err = try_import(path, f"_test_{kind}_{name.replace('-', '_')}")
+    if err is None:
+        out["import"] = (True, "ok")
+    else:
+        out["import"] = (False, err)
+        overall = False
+
+    if mod is not None:
+        ok, why = check_narration_imported(mod)
+        out["narration_imported"] = (ok, why)
+        if not ok:
+            overall = False
+    else:
+        out["narration_imported"] = (False, "skipped (import failed)")
+
+    ok, why = try_help(path)
+    out["help"] = (ok, why)
+    if not ok:
+        # --help failure does not block overall pass for skills that have
+        # no CLI on purpose (e.g. low-executor). Mark as warning only.
+        pass
+
+    if with_serve and mod is not None and _has_serve_loop(mod):
+        ok, why = serve_smoke(path, name)
+        out["serve_smoke"] = (ok, why)
+        if not ok:
+            overall = False
+    elif with_serve:
+        out["serve_smoke"] = (None, "no long-running server loop")
+    else:
+        out["serve_smoke"] = (None, "redis down — skipped")
+
+    return overall, out
+
+
+def fmt_row(kind: str, name: str, ok: bool, checks: dict) -> str:
+    icon = "[✓]" if ok else "[x]"
+    parts = []
+    for k in ("docstring", "import", "narration_imported", "help", "serve_smoke"):
+        v = checks.get(k)
+        if v is None:
+            continue
+        v_ok, v_msg = v
+        sym = "✓" if v_ok is True else ("—" if v_ok is None else "✗")
+        parts.append(f"{k}={sym}")
+    return f"{icon} {kind}/{name:<22} " + " ".join(parts)
+
+
+def main(argv: List[str]) -> int:
+    ap = argparse.ArgumentParser(prog="test-cycle")
+    ap.add_argument("--only", default=None,
+                    help="Comma list to restrict to (e.g. observe,reset,high-planner)")
+    ap.add_argument("--no-serve", action="store_true",
+                    help="Skip the serve-smoke phase even if Redis is up.")
+    args = ap.parse_args(argv)
+
+    only = set(s.strip() for s in args.only.split(",")) if args.only else None
+    with_serve = (not args.no_serve) and redis_reachable()
+
+    print(f"== test-cycle ==")
+    print(f"HARNESS_ROOT  : {HARNESS_ROOT}")
+    print(f"SKILLS_ROOT   : {SKILLS_ROOT}")
+    print(f"AGENTS_ROOT   : {AGENTS_ROOT}")
+    print(f"redis         : {'up' if with_serve else 'down (serve-smoke skipped)'}")
+    print()
+
+    targets: List[Tuple[str, str, Path]] = []
+    for n, p in discover(SKILLS_ROOT, "skill.py"):
+        if only is None or n in only:
+            targets.append(("skill", n, p))
+    for n, p in discover(AGENTS_ROOT, "agent.py"):
+        if only is None or n in only:
+            targets.append(("agent", n, p))
+
+    if not targets:
+        print("no skills or agents discovered", file=sys.stderr)
+        return 1
+
+    failures = []
+    for kind, name, path in targets:
+        ok, checks = run_one(kind, name, path, with_serve)
+        print(fmt_row(kind, name, ok, checks))
+        for chk_name, val in checks.items():
+            if val is None:
+                continue
+            v_ok, v_msg = val
+            if v_ok is False:
+                print(f"     - {chk_name}: {v_msg}")
+        if not ok:
+            failures.append(f"{kind}/{name}")
+
+    print()
+    if failures:
+        print(f"FAIL ({len(failures)}/{len(targets)}): " + ", ".join(failures))
+        return 1
+    print(f"OK  ({len(targets)} components)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

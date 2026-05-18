@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/plan_request.schema.json",
+  "title": "PlanRequest",
+  "description": "Input to the high-tier planner (Claude). The orchestrator builds this from {goal, initial plan, recent log window} and publishes it as the payload of an EpisodeMessage with kind=plan.request. The planner reads it and emits a PlanResponse.",
+  "type": "object",
+  "required": ["exp_id", "goal", "available_skills", "n_trials"],
+  "properties": {
+    "exp_id": {
+      "type": "string"
+    },
+    "goal": {
+      "type": "object",
+      "description": "What the experiment is trying to achieve.",
+      "required": ["intent"],
+      "properties": {
+        "intent": {
+          "type": "string",
+          "description": "Natural-language intent, e.g. 'Pick up the red block and place it in the bin'."
+        },
+        "success_criteria": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Bullet list of measurable success conditions, e.g. ['gripper above bin within 5cm', 'block released between t=4s and t=10s']."
+        },
+        "constraints": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Hard constraints, e.g. ['max wrist velocity 1.0 rad/s', 'do not cross x>0.6']."
+        }
+      }
+    },
+    "initial_plan": {
+      "type": ["object", "null"],
+      "description": "Optional seed plan (a previous PlanResponse, a hand-written sketch, or null for cold start). Planner is free to ignore, amend, or expand.",
+      "properties": {
+        "plan_id": { "type": "string" },
+        "trials": { "type": "array" }
+      }
+    },
+    "log_chunk": {
+      "type": "object",
+      "description": "Recent context for the planner. Bounded slice of the bus history.",
+      "properties": {
+        "since_ts": { "type": "number" },
+        "events": {
+          "type": "array",
+          "description": "Selected evt.log entries — failures, plan amendments, post-mortem summaries.",
+          "items": { "type": "object" }
+        },
+        "annotations": {
+          "type": "array",
+          "description": "Selected CoT annotations from prior mid/high reasoning.",
+          "items": { "type": "object" }
+        },
+        "last_results": {
+          "type": "array",
+          "description": "Most recent TrialResult objects (success/failure counts, reasons).",
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "available_skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "description": { "type": "string" },
+          "params_schema_ref": { "type": "string" }
+        }
+      }
+    },
+    "n_trials": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Maximum number of TrialSpecs the planner may emit."
+    },
+    "n_chains_per_trial": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "Default skill-chain length per trial. Planner may exceed if a goal needs more skills chained together."
+    },
+    "diversify": {
+      "type": "boolean",
+      "default": true,
+      "description": "If true, planner must vary parameters/conditions across trials to explore the space."
+    }
+  },
+  "additionalProperties": false
+}

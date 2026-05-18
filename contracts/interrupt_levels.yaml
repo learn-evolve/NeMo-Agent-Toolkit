@@ -1,0 +1,32 @@
+# Interrupt priority levels (lower = more urgent). Source of truth that
+# replaces the purged InterruptLevel enum.
+
+levels:
+  0: { name: HARDWARE_FAULT,  exit: H, decel: brake_max,    desc: "Motor/sensor failure" }
+  1: { name: SAFETY_ENVELOPE, exit: H, decel: brake_max,    desc: "Collision, cord wrap, joint limits" }
+  2: { name: PEER_ABORT,      exit: H, decel: brake_max,    desc: "Collaborative bot says stop" }
+  3: { name: USER_ABORT,      exit: H, decel: brake_max,    desc: "Human pressed stop" }
+  4: { name: SYSTEM_FAULT,    exit: R, decel: decel_200ms,  desc: "OOM, disk full, etc." }
+  5: { name: TASK_FAILURE,    exit: R, decel: decel_200ms,  desc: "Skill returned failure (not timeout)" }
+  6: { name: TASK_SUCCESS,    exit: S, decel: smooth_50ms,  desc: "Skill completed successfully" }
+  7: { name: USER_DIRECTIVE,  exit: S, decel: smooth_50ms,  desc: "Human gave new command" }
+  8: { name: PEER_TURN,       exit: A, decel: smooth_50ms,  desc: "Swarm turn handoff" }
+  9: { name: PLAN_AMENDMENT,  exit: A, decel: smooth_50ms,  desc: "LLM replans mid-trial" }
+
+exit_modes:
+  H: halt
+  R: retreat
+  S: settle
+  A: autonomous
+
+decel_profiles:
+  brake_max:   { duration_ms: 0,   description: "Immediate motor cut" }
+  decel_200ms: { duration_ms: 200, description: "Stop within 200 ms" }
+  smooth_50ms: { duration_ms: 50,  description: "Soft 50 ms decel for clean handoff" }
+
+dedup_window_ms: 100
+per_trial_budget:
+  level_1: 1
+  level_2: 2
+  level_4: 1
+  level_9: 5

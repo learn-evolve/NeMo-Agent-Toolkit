@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/bt.schema.json",
+  "title": "BehaviorTree",
+  "description": "Behavior tree definition consumed by the bt-runner skill. A tree is a single root node; every node has a `type` and an optional `name`, and either `children` (composites/decorators) or `leaf` parameters. LLM authors emit this shape; postmortem agents propose JSON Patches against it.",
+  "type": "object",
+  "required": ["version", "root"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Tree-format version. Bump on incompatible schema changes."
+    },
+    "tree_id": {
+      "type": "string",
+      "description": "Stable identifier for this tree (e.g. 'stuck-recovery/v3'). Used by postmortem proposals."
+    },
+    "description": {
+      "type": "string",
+      "description": "Human-readable summary of what the tree accomplishes. Surfaced in narration."
+    },
+    "root": { "$ref": "#/$defs/Node" }
+  },
+  "additionalProperties": false,
+
+  "$defs": {
+    "Node": {
+      "oneOf": [
+        { "$ref": "#/$defs/Sequence" },
+        { "$ref": "#/$defs/Selector" },
+        { "$ref": "#/$defs/Parallel" },
+        { "$ref": "#/$defs/Retry" },
+        { "$ref": "#/$defs/Inverter" },
+        { "$ref": "#/$defs/Timeout" },
+        { "$ref": "#/$defs/LeafAlwaysSuccess" },
+        { "$ref": "#/$defs/LeafAlwaysFailure" },
+        { "$ref": "#/$defs/LeafWait" },
+        { "$ref": "#/$defs/LeafFakeMotion" },
+        { "$ref": "#/$defs/LeafSkill" },
+        { "$ref": "#/$defs/LeafBusEmit" },
+        { "$ref": "#/$defs/LeafLLMDecision" }
+      ]
+    },
+
+    "Sequence": {
+      "type": "object",
+      "required": ["type", "children"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "sequence" },
+        "name": { "type": "string" },
+        "children": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Node" }
+        }
+      },
+      "description": "Tick children left-to-right. SUCCESS if all succeed; FAILURE on first failure; RUNNING while a child runs."
+    },
+
+    "Selector": {
+      "type": "object",
+      "required": ["type", "children"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "selector" },
+        "name": { "type": "string" },
+        "children": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Node" }
+        }
+      },
+      "description": "Tick children left-to-right. SUCCESS on first success (short-circuits); FAILURE if all fail; RUNNING while a child runs."
+    },
+
+    "Parallel": {
+      "type": "object",
+      "required": ["type", "children", "policy"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "parallel" },
+        "name": { "type": "string" },
+        "policy": { "enum": ["success_on_one", "success_on_all"] },
+        "children": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Node" }
+        }
+      },
+      "description": "Tick all children each tick. success_on_one -> SUCCESS as soon as any child succeeds; success_on_all -> SUCCESS only when all succeed."
+    },
+
+    "Retry": {
+      "type": "object",
+      "required": ["type", "n", "child"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "retry" },
+        "name": { "type": "string" },
+        "n": { "type": "integer", "minimum": 1 },
+        "child": { "$ref": "#/$defs/Node" }
+      },
+      "description": "Retry child up to n times on FAILURE. Resets child between attempts."
+    },
+
+    "Inverter": {
+      "type": "object",
+      "required": ["type", "child"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "inverter" },
+        "name": { "type": "string" },
+        "child": { "$ref": "#/$defs/Node" }
+      },
+      "description": "SUCCESS <-> FAILURE; RUNNING passes through."
+    },
+
+    "Timeout": {
+      "type": "object",
+      "required": ["type", "ticks", "child"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "timeout" },
+        "name": { "type": "string" },
+        "ticks": { "type": "integer", "minimum": 1 },
+        "child": { "$ref": "#/$defs/Node" }
+      },
+      "description": "If child returns RUNNING for more than `ticks` ticks, force FAILURE."
+    },
+
+    "LeafAlwaysSuccess": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "always_success" },
+        "name": { "type": "string" }
+      }
+    },
+    "LeafAlwaysFailure": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "always_failure" },
+        "name": { "type": "string" }
+      }
+    },
+    "LeafWait": {
+      "type": "object",
+      "required": ["type", "ticks"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "wait" },
+        "name": { "type": "string" },
+        "ticks": { "type": "integer", "minimum": 1 }
+      },
+      "description": "Returns RUNNING for N ticks, then SUCCESS."
+    },
+    "LeafFakeMotion": {
+      "type": "object",
+      "required": ["type", "succeed_at_attempt"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "fake_motion" },
+        "name": { "type": "string" },
+        "succeed_at_attempt": { "type": "integer", "minimum": 1 },
+        "tick_cost": { "type": "integer", "minimum": 1, "default": 1 }
+      },
+      "description": "Test leaf for stuck-recovery patterns. Counts how many times its `__init__` was called across the run; returns FAILURE until that count >= succeed_at_attempt. Useful inside Retry."
+    },
+    "LeafSkill": {
+      "type": "object",
+      "required": ["type", "skill"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "skill" },
+        "name": { "type": "string" },
+        "skill": { "type": "string", "description": "Skill name under ~/skills/<skill>/skill.py" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "timeout_s": { "type": "number", "minimum": 0.1, "default": 30.0 }
+      },
+      "description": "Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise."
+    },
+    "LeafBusEmit": {
+      "type": "object",
+      "required": ["type", "channel", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "bus_emit" },
+        "name": { "type": "string" },
+        "channel": { "type": "string" },
+        "payload": { "type": "object" }
+      },
+      "description": "Publish a JSON payload to a Redis channel. SUCCESS if published (or logged when Redis is down). Never returns FAILURE/RUNNING."
+    },
+    "LeafLLMDecision": {
+      "type": "object",
+      "required": ["type", "prompt"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "llm_decision" },
+        "name": { "type": "string" },
+        "prompt": { "type": "string" },
+        "output_schema_ref": { "type": "string", "description": "Optional path to a JSONSchema file describing the LLM's response shape. When absent, the reply is accepted as-is." },
+        "model": { "type": "string", "default": "claude-haiku-4-5" },
+        "cache_key": { "type": "string", "description": "Optional dedup key; the runner reuses a cached decision per (tree_id, cache_key) within one trial." }
+      },
+      "description": "Event-driven LLM leaf. The runner publishes a request and returns RUNNING until the response lands; resolves to SUCCESS with the parsed object, or FAILURE on schema-validation error."
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/log_entry.schema.json",
+  "title": "LogEntry",
+  "description": "Standardized envelope for every evt.log emission. Producers MUST emit this shape; log-stream is the only consumer-side writer to disk.",
+  "type": "object",
+  "required": ["ts", "tier", "agent", "event"],
+  "properties": {
+    "ts":       { "type": "number", "description": "Unix epoch seconds (float, microsecond precision)." },
+    "tier":     { "type": "string", "enum": ["low", "mid", "high"] },
+    "agent":    { "type": "string", "description": "Skill or agent name (e.g. low-ingest, mid-corrector, high-planner)." },
+    "event":    { "type": "string", "description": "Dotted name from events.yaml (e.g. trial.start, plan.amend.applied)." },
+    "trial_id": { "type": ["string", "null"], "description": "Active trial id, or null if outside a trial." },
+    "exp_id":   { "type": ["string", "null"] },
+    "trace_id": { "type": ["string", "null"], "description": "Thread id joining a mid-tier decision to its low-tier application." },
+    "data":     { "type": "object", "description": "Event-specific payload; shape defined in events.yaml under this event's key." }
+  },
+  "additionalProperties": false
+}

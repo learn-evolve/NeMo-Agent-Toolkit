@@ -1,0 +1,215 @@
+# Bus channels — source of truth for every Redis pub/sub topic.
+# Replaces the purged harness_control.channels module.
+#
+# Each entry: name, direction, payload schema, one-line purpose.
+# Payload schemas are JSON dicts on the wire; consumers validate against
+# entries in events.yaml (for evt.*) or the inline `payload` shape below.
+
+channels:
+
+  # ──────────── Observations (bot → bus) ────────────
+  - name: obs.proprio
+    direction: bot→bus
+    rate_hz: 50
+    payload:
+      trial_id: str
+      seq: int
+      t_wall: float
+      proprio:
+        qpos: [float]
+        qvel: [float]
+        effort: [float]            # optional — may be omitted
+        names: [str]
+        stamp: float
+        base_pose:  [float, float, float, float, float, float, float]   # x y z qx qy qz qw
+        base_twist: [float, float, float, float, float, float]           # vx vy vz wx wy wz
+    optional: [proprio.effort]
+    purpose: Joint state + base odometry sample.
+
+  - name: obs.image.cam_1
+    direction: bot→bus
+    rate_hz: 5
+    payload:
+      trial_id: str
+      seq: int
+      t_wall: float
+      stamp: float
+      path: str               # shm jpeg path under $HARNESS_SHM_ROOT
+      encoding: str           # "jpeg"
+      width: int
+      height: int
+    purpose: Main camera frame pointer (JPEG on disk).
+
+  - name: obs.image.cam_2
+    direction: bot→bus
+    rate_hz: 5
+    payload: { ref: obs.image.cam_1 }
+    purpose: Arm camera frame pointer.
+
+  - name: obs.ready
+    direction: bot→bus
+    payload:
+      trial_id: str
+      t_robot_ready: float
+    purpose: Emitted by reset_executor after a successful ctl.reset.request.
+
+  # ──────────── Actions (bus → bot) ────────────
+  - name: act.cmd
+    direction: bus→bot
+    payload_oneof:
+      - { kind: "twist",     vec: [float, float, float, float, float, float] }
+      - { kind: "joint",     vec: [float] }
+      - { kind: "cartesian", vec: [float, float, float, float, float, float] }
+      - { kind: "primitive", primitive: { name: str, args: object } }
+      - { chunk: [ { dt_ms: int, kind: str, vec: [float] } ] }
+    purpose: |
+      Single action OR chunk. obs_bridge act_subscribers._dispatch decides by
+      shape, not channel. Today only kind=twist is bridged to /cmd_vel.
+
+  - name: act.replan_hint
+    direction: bus→bot
+    payload: { text: str }
+    purpose: |
+      Advisory text from the planner. obs_bridge routes through the same
+      dispatcher as act.cmd, so DO NOT publish action payloads here.
+
+  # ──────────── Control / Reset ────────────
+  - name: ctl.reset.request
+    direction: bus→bot
+    payload:
+      trial_id: str
+      pose_target: object?     # free-form; reset_executor currently logs only
+    purpose: Ask the bot to reset to a pose. Reply via obs.ready.
+
+  # ──────────── Control / Trial lifecycle ────────────
+  - name: ctl.trial.start
+    direction: bus→bus
+    payload:
+      trial_id: str
+      exp_id: str
+      skill: str
+      skill_version: str?
+      conditions: object?
+      timeout_s: int?
+    purpose: Trial opens. log-stream creates the trial dir.
+
+  - name: ctl.trial.go
+    direction: bus→bus
+    payload: { trial_id: str }
+    purpose: Begin the attempt loop.
+
+  - name: ctl.trial.stop
+    direction: bus→bus
+    payload:
+      trial_id: str
+      outcome: str             # "success" | "failure" | "timeout" | "interrupt"
+      reason: str?
+    purpose: Trial closes. log-stream finalizes; episode-close pushes HF.
+
+  - name: ctl.trial.result
+    direction: bus→bus
+    payload:
+      trial_id: str
+      outcome: str
+      attempts: int
+      stats: object?
+    purpose: Full TrialResult; consumed by mid-corrector, mid-skill-tester.
+
+  # ──────────── Control / Plan amendment ────────────
+  - name: ctl.plan.amend
+    direction: bus→bus
+    payload:
+      trace_id: str
+      tier: str                # "mid" | "high"
+      op: str                  # "adjust_param" | "swap_skill" | "abort"
+      target: str
+      value: any?
+      rationale: str?
+    purpose: Mid-tier proposes a plan change; low-executor accepts/rejects.
+
+  - name: ctl.plan.applied
+    direction: bus→bus
+    payload: { trace_id: str, amend: object }
+    purpose: low-executor accepted an amendment.
+
+  - name: ctl.plan.rejected
+    direction: bus→bus
+    payload: { trace_id: str, amend: object, reason: str }
+    purpose: low-executor rejected an amendment.
+
+  - name: ctl.plan.current
+    direction: bus→bus
+    payload:
+      exp_id: str
+      plan_id: str
+      step: int
+      trials: [object]            # optional
+    purpose: Snapshot of the active plan.
+
+  # ──────────── Events / Logging ────────────
+  - name: evt.log
+    direction: any→bus
+    payload: { ref: log_entry.schema.json }
+    purpose: |
+      Standardized log entry. Every skill/agent emits to this channel.
+      log-stream is the only writer of log.jsonl.
+
+  - name: evt.annotate
+    direction: mid|high→bus
+    payload:
+      ts: float
+      tier: str                # "mid" | "high"
+      agent: str
+      kind: str                # "cot" | "reasoning" | "tool_use"
+      trial_id: str?
+      trace_id: str
+      text: str
+    purpose: |
+      Streaming CoT — token-by-token. log-stream appends to
+      annotations.jsonl.
+
+  - name: evt.interrupt.fired
+    direction: bus→bus
+    payload: { level: int, cause: str, trial_id: "str?", cause_hash: str }
+    purpose: Interrupt entered the queue.
+
+  - name: evt.interrupt.progressed
+    direction: bus→bus
+    payload: { level: int, mode: str, trial_id: "str?" }
+    purpose: Deceleration started.
+
+  - name: evt.interrupt.resolved
+    direction: bus→bus
+    payload: { level: int, mode: str, trial_id: "str?", dt_s: float }
+    purpose: Interrupt cleared.
+
+  - name: evt.attempt.failure
+    direction: bus→bus
+    payload: { trial_id: str, attempt: int, reason: str }
+    purpose: One attempt within a trial failed. Streak triggers high-skill-author.
+
+  # ──────────── Swarm (cross-bot, optional) ────────────
+  - name: swarm.narration.text
+    direction: bot↔bot
+    payload: { from: str, text: str, ts: float }
+    purpose: Free-form narration between bots.
+
+  - name: swarm.narration.numeric
+    direction: bot↔bot
+    payload: { from: str, channel: str, value: float, ts: float }
+
+  - name: swarm.role.request
+    direction: bot↔bot
+    payload: { from: str, role: str, ts: float }
+
+  - name: swarm.role.granted
+    direction: bot↔bot
+    payload: { from: str, role: str, ts: float }
+
+  - name: swarm.turn.start
+    direction: bot↔bot
+    payload: { from: str, ts: float }
+
+  - name: swarm.turn.end
+    direction: bot↔bot
+    payload: { from: str, ts: float }

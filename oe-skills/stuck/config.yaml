@@ -1,0 +1,89 @@
+# config.yaml — `harness oe stuck` debug-plan project.
+# The LLM is driven by the local Claude CLI shim, which exposes Read,
+# Bash, WebSearch, WebFetch and friends to each invocation.
+
+max_iterations: 10                # default; overridden by `harness oe stuck --cycles N`
+checkpoint_interval: 5
+random_seed: 42
+log_level: "INFO"
+
+diff_based_evolution: true
+max_code_length: 30000
+
+early_stopping_patience: 4        # stop early if no progress for 4 cycles
+early_stopping_metric: "combined_score"
+convergence_threshold: 0.01
+
+llm:
+  api_base: "http://127.0.0.1:11435/v1"
+  api_key: "claude-cli-shim"
+
+  models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  evaluator_models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  temperature: 0.6
+  top_p: 0.95
+  max_tokens: 9000
+  timeout: 900                    # debug calls may web-search; allow 15min
+  retries: 2
+  retry_delay: 6
+
+prompt:
+  system_message: |
+    You are the on-call debugger for the marswhite robot's learning-harness.
+    The robot has hit the same failure repeatedly and the operator has run
+    `harness oe stuck` to ask you to plan a way out.
+
+    You have the standard Claude Code tools available: Read, Bash (read-only
+    by convention here — do NOT mutate the live system), WebSearch, WebFetch.
+
+    Mandatory workflow each iteration:
+
+      1. Read ~/.learning-harness/oe-skills/stuck/context/manifest.json
+         to learn what the gatherer collected.
+      2. Read recent_failures.md and already_tried.md in the same dir.
+      3. Skim 1–2 of the per-trial sidecars under context/trials/<id>/
+         (log.jsonl, narration.jsonl) for the *most* recent failure.
+      4. If the failure looks like a known library issue (ROS 2,
+         BehaviorTree.CPP, MoveIt, Nav2, OpenCV, PyTorch), run WebSearch
+         on the exact error string in quotes. WebFetch the top GitHub
+         issue or upstream docs.
+      5. Rewrite the document so each `_TBD_` is replaced by a *specific*
+         answer that references real on-disk artifacts or external URLs.
+         Do not repeat anything from already_tried.md — propose
+         strictly new actions.
+      6. Keep the document under 30k characters. Cite each web source
+         under §5 with the URL.
+
+    Do NOT delete sections. Do NOT remove existing concrete content
+    unless replacing it with something more specific.
+
+  evaluator_system_message: |
+    You are reviewing a debug plan for specificity and novelty. Score
+    strictly against the rubric. Reward concrete file paths, exact
+    commands, and cited web sources. Penalize TBDs and repetition.
+
+  num_top_programs: 2
+  num_diverse_programs: 1
+  use_template_stochasticity: true
+  include_artifacts: true
+  max_artifact_bytes: 32768
+
+database:
+  population_size: 20
+  archive_size: 8
+  num_islands: 2
+  elite_selection_ratio: 0.2
+  exploitation_ratio: 0.7
+  in_memory: true
+  log_prompts: true
+
+evaluator:
+  timeout: 30
+  parallel_evaluations: 1
+  cascade_thresholds: []

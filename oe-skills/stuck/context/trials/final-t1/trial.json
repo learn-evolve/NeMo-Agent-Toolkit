@@ -1,0 +1,13 @@
+{
+  "spec": {
+    "trial_id": "final-t1",
+    "exp_id": "final",
+    "skill": "wave"
+  },
+  "result": {
+    "outcome": "failure",
+    "reason": null
+  },
+  "opened_ts": 1779055047.8196194,
+  "closed_ts": 1779055047.8457022
+}

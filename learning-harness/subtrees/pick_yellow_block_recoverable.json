@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_yellow_block_recoverable/v1",
+  "description": "Preflight ROS arm stack, reset/observe, then attempt to pick a yellow block with bounded retries. On retry exhaustion, move arm to a known-safe Cartesian pose (with CORRECT --open-gripper-on-arrive flag syntax — bare, not '--open-gripper-on-arrive true') and emit a recovery breadcrumb. Replaces ad-hoc compositions where arm_move_to_xyz was being invoked with an extra positional 'true' that argparse rejected.",
+  "root": {
+    "type": "sequence",
+    "name": "pick_yellow_block_recoverable",
+    "children": [
+      {
+        "type": "skill",
+        "name": "preflight_arm_stack",
+        "skill": "launch_arm_stack",
+        "args": [],
+        "timeout_s": 60.0
+      },
+      {
+        "type": "skill",
+        "name": "reset_env",
+        "skill": "reset",
+        "args": [],
+        "timeout_s": 15.0
+      },
+      {
+        "type": "skill",
+        "name": "observe_pre_pick",
+        "skill": "observe",
+        "args": [],
+        "timeout_s": 5.0
+      },
+      {
+        "type": "selector",
+        "name": "pick_or_recover",
+        "children": [
+          {
+            "type": "retry",
+            "name": "retry_pick_yellow",
+            "n": 3,
+            "child": {
+              "type": "skill",
+              "name": "pick_yellow_block",
+              "skill": "pick_block",
+              "args": ["--color=yellow", "--object-type=block"],
+              "timeout_s": 45.0
+            }
+          },
+          {
+            "type": "sequence",
+            "name": "recover_to_safe_pose",
+            "children": [
+              {
+                "type": "bus_emit",
+                "name": "log_pick_exhausted",
+                "channel": "evt.log",
+                "payload": {
+                  "level": "warn",
+                  "event": "pick_block_retries_exhausted",
+                  "color": "yellow",
+                  "object_type": "block",
+                  "action": "falling_back_to_safe_pose"
+                }
+              },
+              {
+                "type": "skill",
+                "name": "move_arm_safe",
+                "skill": "arm_move_to_xyz",
+                "args": [
+                  "--frame", "base_link",
+                  "--x", "0.20",
+                  "--y", "-0.25",
+                  "--z", "0.20",
+                  "--open-gripper-on-arrive"
+                ],
+                "timeout_s": 20.0
+              },
+              {
+                "type": "skill",
+                "name": "observe_post_recover",
+                "skill": "observe",
+                "args": [],
+                "timeout_s": 5.0
+              },
+              {
+                "type": "bus_emit",
+                "name": "log_recovery_complete",
+                "channel": "evt.log",
+                "payload": {
+                  "level": "info",
+                  "event": "safe_pose_recovery_complete",
+                  "frame": "base_link",
+                  "xyz": [0.20, -0.25, 0.20],
+                  "gripper": "open"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

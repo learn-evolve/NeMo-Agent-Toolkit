@@ -5,7 +5,7 @@ Reproducible bootstrap for the three CLI tools used on this account:
 - **claude** — `~/.claude` — Anthropic's Claude Code CLI
 - **openclaw** — `~/.openclaw` — Openclaw agent runtime (gateway, plugins, discord bridge)
 
-## Quick start
+## Quick start (one-time setup)
 
 ```sh
 ~/.learning-harness/setup.sh
@@ -17,6 +17,99 @@ Re-running is safe; every step is idempotent. The script will:
 2. **Install** anything missing (skips tools that exist).
 3. **Link** `~/skills` and `~/agents` into each tool's expected path.
 4. **Wire shell** by appending one `source` line to `~/.zshrc` / `~/.bashrc`.
+
+## Run the autonomous loop end-to-end
+
+The harness is a self-evolving robot orchestrator: a BT runs trial after trial,
+on every FAILURE the on-streak rule dispatches `high-skill-author` (Cloud
+Claude Opus) to author or amend the missing skill/subtree, and the next trial
+picks up the new code automatically.
+
+### 1. Stand up the supporting services
+
+```sh
+# Redis (the bus) — natively installed redis-server already works on this host:
+redis-cli ping       # PONG ⇒ already up
+
+# Claude CLI shim (OpenAI-compatible front for `claude` CLI; no API key needed):
+harness claude-shim status      # if "down", → `harness claude-shim up`
+
+# 3-tier orchestrator (low-ingest):
+harness learn start             # idempotent; reports `up pid=<N>` if already running
+
+# Watch every stream in one tmux:
+~/innate-os/scripts/launch_harness_tmux.sh   # 7-pane: bus, ROS log, author log, postmortem log, low-ingest, vlm feedback, shell
+```
+
+### 2. Run the root BT
+
+```sh
+harness start                  # default tree: learning-harness/root.json
+# or with a long horizon + per-tick trace:
+harness start --max-ticks 200000 --trace
+```
+
+The BT:
+1. `observe-once` — captures ground state
+2. `parallel`: `low-ingest` daemon ‖ `trial-loop` ‖ `janitor` ‖ `harvest`
+3. `trial-loop`: Retry(n=3) over { `ctl.trial.start` → real-work subtree → `ctl.trial.stop` → `episode-close` }
+4. The real-work subtree today is `subtrees/pick_with_setup.json`:
+   `launch_arm_stack` (ensures ROS planner + perception are up) → `pick_all_yellow_to_crate`
+5. Each `evt.attempt.failure` fires `high-skill-author` (on-streak count=1, see `contracts/routes.yaml`).
+6. Each `ctl.trial.stop` fires `episode-close` which writes `runs/<trial>/` (episode.h5 + 8 JSONL sidecars) and pushes to HuggingFace (set `~/.cache/huggingface/token`).
+
+### 3. Manually invoke the author (for testing the autonomy plumbing)
+
+```sh
+redis-cli publish ctl.agent.high-skill-author.invoke '{
+  "channel":"manual",
+  "payload":{"task":"<describe what you want it to compose>",
+             "trial_id":"<optional>"}}'
+```
+
+The author parses the live inventory of available primitives
+(`~/skills/*/SKILL.md`, `~/agents/*/AGENT.md`, `~/innate-os/skills/*.py`
+docstrings) plus the most recent trial dir + harness logs in
+`runs/_logs/`, then calls Claude via the local shim. Output written to
+`subtrees/<name>.json` or `~/skills/<name>/{SKILL.md,skill.py}`.
+
+### 4. Validate end-to-end
+
+```sh
+# All three should print "validate-tree: OK":
+harness bt validate ~/.learning-harness/learning-harness/root.json
+harness bt validate ~/.learning-harness/learning-harness/subtrees/trial-loop.json
+harness bt validate ~/.learning-harness/learning-harness/subtrees/pick_with_setup.json
+
+# Smoke-test every skill + agent (docstrings, import, --help, narration import, optional redis-serve smoke):
+harness test-cycle
+harness doctor              # non-zero exit on install problems
+
+# Watch the bus while the loop runs:
+redis-cli psubscribe '*'
+
+# Or just see autonomy events:
+redis-cli psubscribe 'evt.attempt.*' 'skill.authored*' 'ctl.trial.*'
+```
+
+### 5. Stop everything
+
+```sh
+harness learn stop
+harness claude-shim down
+# Kill any spawned ros2 launch / harness-managed subprocesses:
+pkill -f "moveit_chomp_planner_node|seg_localize_track_node|bt-runner/skill"
+```
+
+## Current known gaps (TODO)
+
+- `high-postmortem` still uses the Anthropic SDK directly (not the shim), so
+  it produces no `summary.md`/`proposal.md` unless `ANTHROPIC_API_KEY` is set.
+  `high-skill-author` already routes through the shim; the same patch needs
+  to land in postmortem.
+- `arm_move_to_xyz` (autonomously authored harness wrapper) dispatches via
+  `/ik_delta` + `/mars/arm/goto_js_v2`; the actual call path needs validation
+  on the live arm. Joint motion has been intermittent during testing.
 
 ## Layout
 

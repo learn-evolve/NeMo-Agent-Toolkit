@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_with_setup/v1",
+  "description": "Ensure the ROS arm + perception stack (maurice_arm_planner, seg_localize_track_node) is up, then execute pick_all_yellow_to_crate. Fixes the failure mode where pick_block times out waiting on /maurice_arm_planner/status because the planner node was never started.",
+  "root": {
+    "type": "sequence",
+    "name": "pick_with_setup_root",
+    "children": [
+      {
+        "type": "skill",
+        "name": "ensure_arm_stack",
+        "skill": "launch_arm_stack",
+        "args": [],
+        "timeout_s": 45.0
+      },
+      {
+        "type": "subtree",
+        "name": "pick_all_yellow_to_crate",
+        "path": "pick_all_yellow_to_crate.json"
+      }
+    ]
+  }
+}

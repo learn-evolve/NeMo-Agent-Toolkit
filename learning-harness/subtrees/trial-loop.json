@@ -1,78 +1,26 @@
 {
   "version": 1,
-  "tree_id": "subtree/trial-loop/v1",
-  "description": "Cyclic trial lifecycle. One iteration: announce → ground-state via observe-once → emit ctl.trial.start → emit ctl.trial.go → settle → emit ctl.trial.stop → emit episode-close request. Wrapped in a Retry(n=3) so a single failing iteration restarts the loop rather than tearing down the whole root. Real per-trial work goes inside this subtree (replace the settle wait with a real step subtree).",
+  "tree_id": "subtree/trial-loop/v2-continuous",
+  "description": "Trial loop for the continuous-services architecture. No blocking pick/arm skills — the continuous services (sampling_controller, task_filter, base_explore, task_supervisor, vlm_depth_guide) do all the work. Each iteration just publishes ctl.task.set + ctl.trial.start, waits a fixed window, then ctl.trial.stop + episode-close so trial data gets written.",
   "root": {
     "type": "retry",
     "name": "trial-loop-retry",
     "n": 3,
     "child": {
       "type": "sequence",
-      "name": "trial-iteration",
+      "name": "trial-iter",
       "children": [
-        {
-          "type": "bus_emit",
-          "name": "evt.trial.iter",
-          "channel": "evt.log",
-          "payload": {
-            "ts": 0,
-            "tier": "low",
-            "agent": "bt-runner",
-            "event": "trial.iter.begin",
-            "data": {"subtree": "trial-loop/v1"}
-          }
-        },
-        {
-          "type": "subtree",
-          "name": "ground-state-each-iter",
-          "path": "observe-once.json"
-        },
-        {
-          "type": "bus_emit",
-          "name": "ctl.trial.start",
-          "channel": "ctl.trial.start",
-          "payload": {
-            "ts": 0,
-            "source": "bt-runner",
-            "tree": "trial-loop/v1"
-          }
-        },
-        {
-          "type": "bus_emit",
-          "name": "ctl.trial.go",
-          "channel": "ctl.trial.go",
-          "payload": {
-            "ts": 0,
-            "source": "bt-runner"
-          }
-        },
-        {
-          "type": "subtree",
-          "name": "pick-place-real-work",
-          "path": "pick_all_yellow_to_crate.json"
-        },
-        {
-          "type": "bus_emit",
-          "name": "ctl.trial.stop",
-          "channel": "ctl.trial.stop",
-          "payload": {
-            "ts": 0,
-            "source": "bt-runner",
-            "result": "ok"
-          }
-        },
-        {
-          "type": "bus_emit",
-          "name": "evt.episode.close.request",
-          "channel": "evt.log",
-          "payload": {
-            "ts": 0,
-            "tier": "low",
-            "agent": "bt-runner",
-            "event": "trial.iter.end",
-            "data": {"result": "ok"}
-          }
-        }
+        {"type": "bus_emit", "name": "set-task", "channel": "ctl.task.set",
+         "payload": {"color": "yellow", "crate_xyz": [0.20, -0.25, 0.20], "ts": 0}},
+        {"type": "bus_emit", "name": "trial-start", "channel": "ctl.trial.start",
+         "payload": {"source": "trial-loop", "tree": "trial-loop/v2-continuous", "ts": 0}},
+        {"type": "bus_emit", "name": "trial-go", "channel": "ctl.trial.go",
+         "payload": {"source": "trial-loop", "ts": 0}},
+        {"type": "wait", "name": "let-services-run", "ticks": 600},
+        {"type": "bus_emit", "name": "trial-stop", "channel": "ctl.trial.stop",
+         "payload": {"source": "trial-loop", "result": "data", "ts": 0}},
+        {"type": "bus_emit", "name": "episode-close-req", "channel": "evt.log",
+         "payload": {"tier": "low", "agent": "trial-loop", "event": "trial.iter.end", "data": {"result": "ok"}, "ts": 0}}
       ]
     }
   }

@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_with_stack_recovery/v1",
+  "description": "Pick a yellow block with automatic recovery for the dying CHOMP planner. Re-runs the idempotent launch_arm_stack preflight before every pick attempt so a SIGKILL'd /maurice_arm_planner is respawned instead of hanging the BT. Bounds total runtime with a tick-level timeout.",
+  "root": {
+    "type": "timeout",
+    "name": "pick_with_stack_recovery_budget",
+    "ticks": 6000,
+    "child": {
+      "type": "sequence",
+      "name": "pick_with_stack_recovery_root",
+      "children": [
+        {
+          "type": "skill",
+          "name": "reset_bot",
+          "skill": "reset",
+          "args": [],
+          "timeout_s": 30.0
+        },
+        {
+          "type": "skill",
+          "name": "initial_arm_stack_preflight",
+          "skill": "launch_arm_stack",
+          "args": [],
+          "timeout_s": 90.0
+        },
+        {
+          "type": "retry",
+          "name": "pick_retry_with_relaunch",
+          "n": 5,
+          "child": {
+            "type": "sequence",
+            "name": "relaunch_then_pick",
+            "children": [
+              {
+                "type": "skill",
+                "name": "ensure_arm_stack_up",
+                "skill": "launch_arm_stack",
+                "args": [],
+                "timeout_s": 90.0
+              },
+              {
+                "type": "skill",
+                "name": "pick_yellow_block",
+                "skill": "pick_block",
+                "args": ["--color", "yellow"],
+                "timeout_s": 60.0
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

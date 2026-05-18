@@ -1,8 +1,0 @@
-2026-05-18 02:44:24,752 INFO claude-shim claude-shim listening on http://127.0.0.1:11435 (model=claude-sonnet-4-6 budget=$5.0)
-2026-05-18 02:44:26,648 INFO claude-shim 127.0.0.1 - "GET /health HTTP/1.1" 200 -
-2026-05-18 02:44:26,661 INFO claude-shim 127.0.0.1 - "GET /v1/models HTTP/1.1" 200 -
-2026-05-18 02:44:42,793 INFO claude-shim 127.0.0.1 - "POST /v1/chat/completions HTTP/1.1" 200 -
-2026-05-18 02:46:34,077 INFO claude-shim claude-shim listening on http://127.0.0.1:11435 (model=claude-sonnet-4-6 budget=$5.0)
-2026-05-18 02:48:56,448 INFO claude-shim 127.0.0.1 - "POST /v1/chat/completions HTTP/1.1" 200 -
-2026-05-18 02:59:24,909 INFO claude-shim claude-shim listening on http://127.0.0.1:11435 (model=claude-sonnet-4-6 budget=$5.0)
-2026-05-18 03:01:39,077 INFO claude-shim 127.0.0.1 - "POST /v1/chat/completions HTTP/1.1" 200 -

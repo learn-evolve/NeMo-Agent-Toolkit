@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_yellow_block_safe/v1",
+  "description": "Preflight the ROS arm stack, reset/snapshot the world, move the arm to a safe pre-grasp Cartesian pose with the gripper open, then pick the yellow block via stuck_recovery wrapped in a retry decorator. Fixes the prior failure mode where boolean CLI flags were passed with a trailing 'true' literal.",
+  "root": {
+    "type": "sequence",
+    "name": "pick_yellow_block_safe",
+    "children": [
+      {
+        "type": "skill",
+        "name": "preflight_arm_stack",
+        "skill": "launch_arm_stack",
+        "args": [],
+        "timeout_s": 30.0
+      },
+      {
+        "type": "skill",
+        "name": "reset_and_snapshot",
+        "skill": "reset",
+        "args": [],
+        "timeout_s": 15.0
+      },
+      {
+        "type": "skill",
+        "name": "observe_world",
+        "skill": "observe",
+        "args": [],
+        "timeout_s": 10.0
+      },
+      {
+        "type": "skill",
+        "name": "pre_grasp_pose",
+        "skill": "arm_move_to_xyz",
+        "args": [
+          "--frame", "base_link",
+          "--x", "0.20",
+          "--y", "-0.25",
+          "--z", "0.20",
+          "--open-gripper-on-arrive"
+        ],
+        "timeout_s": 20.0
+      },
+      {
+        "type": "retry",
+        "name": "pick_yellow_with_retries",
+        "n": 3,
+        "child": {
+          "type": "skill",
+          "name": "pick_yellow_recovery",
+          "skill": "stuck_recovery",
+          "args": [
+            "--wrap", "pick_block",
+            "--wrap-args", "--color=yellow --object-type=block",
+            "--max-retries", "3",
+            "--backup-on-stall"
+          ],
+          "timeout_s": 90.0
+        }
+      },
+      {
+        "type": "bus_emit",
+        "name": "announce_success",
+        "channel": "evt.log",
+        "payload": {
+          "level": "info",
+          "source": "pick_yellow_block_safe",
+          "msg": "yellow block picked successfully"
+        }
+      }
+    ]
+  }
+}

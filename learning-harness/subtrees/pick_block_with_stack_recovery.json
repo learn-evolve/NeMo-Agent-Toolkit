@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_block_with_stack_recovery/v1",
+  "description": "Pick a yellow block with arm-stack-aware retries. Each retry attempt first runs launch_arm_stack (idempotent: no-op when up, re-spawn when CHOMP planner has died with exit -9 / code=-17), waits briefly for the planner to be ready, then invokes pick_block. Designed for the failure mode seen in the postmortem where chomp_planner is OOM-killed mid-trial and subsequent picks hang against a dead planner.",
+  "root": {
+    "type": "sequence",
+    "name": "pick_with_recovery_root",
+    "children": [
+      {
+        "type": "skill",
+        "name": "preflight_stack",
+        "skill": "launch_arm_stack",
+        "args": [],
+        "timeout_s": 90.0
+      },
+      {
+        "type": "skill",
+        "name": "grounding_observe",
+        "skill": "observe",
+        "args": [],
+        "timeout_s": 10.0
+      },
+      {
+        "type": "retry",
+        "name": "pick_retry_loop",
+        "n": 4,
+        "child": {
+          "type": "sequence",
+          "name": "ensure_stack_then_pick",
+          "children": [
+            {
+              "type": "skill",
+              "name": "ensure_stack_up",
+              "skill": "launch_arm_stack",
+              "args": [],
+              "timeout_s": 90.0
+            },
+            {
+              "type": "wait",
+              "name": "planner_warmup",
+              "ticks": 10
+            },
+            {
+              "type": "bus_emit",
+              "name": "announce_attempt",
+              "channel": "evt.log",
+              "payload": {
+                "source": "pick_block_with_stack_recovery",
+                "msg": "attempting pick_block after stack-up check"
+              }
+            },
+            {
+              "type": "timeout",
+              "name": "pick_attempt_window",
+              "ticks": 1800,
+              "child": {
+                "type": "skill",
+                "name": "pick_yellow",
+                "skill": "pick_block",
+                "args": ["--color", "yellow"],
+                "timeout_s": 60.0
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

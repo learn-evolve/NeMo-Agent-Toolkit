@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "tree_id": "subtree/robust_pick_yellow/v1",
+  "description": "Robust yellow-block pick. Preflights the ROS arm stack, resets, observes, then tries pick_block under retry(3)+timeout, with an arm_move_to_xyz fallback that uses the correct store_true gripper flag (no trailing 'true' value, which is what caused the arm_move_to_xyz argparse failure in the previous trial).",
+  "root": {
+    "type": "sequence",
+    "name": "robust_pick_yellow",
+    "children": [
+      {
+        "type": "skill",
+        "name": "preflight_arm_stack",
+        "skill": "launch_arm_stack",
+        "args": [],
+        "timeout_s": 60.0
+      },
+      {
+        "type": "skill",
+        "name": "reset_bot",
+        "skill": "reset",
+        "args": [],
+        "timeout_s": 15.0
+      },
+      {
+        "type": "skill",
+        "name": "observe_scene",
+        "skill": "observe",
+        "args": [],
+        "timeout_s": 5.0
+      },
+      {
+        "type": "selector",
+        "name": "pick_or_fallback",
+        "children": [
+          {
+            "type": "retry",
+            "name": "retry_pick_yellow",
+            "n": 3,
+            "child": {
+              "type": "timeout",
+              "name": "pick_with_timeout",
+              "ticks": 600,
+              "child": {
+                "type": "skill",
+                "name": "pick_yellow",
+                "skill": "pick_block",
+                "args": ["--color=yellow", "--object-type=block"],
+                "timeout_s": 60.0
+              }
+            }
+          },
+          {
+            "type": "sequence",
+            "name": "fallback_direct_arm_move",
+            "children": [
+              {
+                "type": "bus_emit",
+                "name": "announce_fallback",
+                "channel": "evt.log",
+                "payload": {
+                  "event": "robust_pick_yellow.fallback",
+                  "reason": "pick_block retries exhausted",
+                  "tree_id": "subtree/robust_pick_yellow/v1"
+                }
+              },
+              {
+                "type": "skill",
+                "name": "reset_before_fallback",
+                "skill": "reset",
+                "args": [],
+                "timeout_s": 15.0
+              },
+              {
+                "type": "skill",
+                "name": "approach_pose_open_gripper",
+                "skill": "arm_move_to_xyz",
+                "args": [
+                  "--frame", "base_link",
+                  "--x", "0.20",
+                  "--y", "-0.25",
+                  "--z", "0.20",
+                  "--open-gripper-on-arrive"
+                ],
+                "timeout_s": 30.0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bus_emit",
+        "name": "announce_done",
+        "channel": "evt.log",
+        "payload": {
+          "event": "robust_pick_yellow.done",
+          "tree_id": "subtree/robust_pick_yellow/v1"
+        }
+      }
+    ]
+  }
+}

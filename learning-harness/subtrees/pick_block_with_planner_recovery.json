@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_block_with_planner_recovery/v1",
+  "description": "Pick a colored block with arm-planner crash recovery. chomp_planner is prone to OOM SIGKILL (exit -9) after CHOMP code=-17 plan failures; launch_arm_stack is idempotent and respawns it. Wrap launch+pick in a Retry so each iteration re-verifies the stack before retrying the pick.",
+  "root": {
+    "type": "sequence",
+    "name": "robust_pick",
+    "children": [
+      {
+        "type": "skill",
+        "name": "ground_truth_reset",
+        "skill": "reset",
+        "args": [],
+        "timeout_s": 20.0
+      },
+      {
+        "type": "retry",
+        "name": "pick_with_stack_recovery",
+        "n": 3,
+        "child": {
+          "type": "sequence",
+          "name": "launch_then_pick",
+          "children": [
+            {
+              "type": "skill",
+              "name": "ensure_arm_stack_up",
+              "skill": "launch_arm_stack",
+              "args": [],
+              "timeout_s": 90.0
+            },
+            {
+              "type": "wait",
+              "name": "planner_settle",
+              "ticks": 20
+            },
+            {
+              "type": "bus_emit",
+              "name": "announce_attempt",
+              "channel": "evt.log",
+              "payload": {
+                "level": "info",
+                "source": "pick_block_with_planner_recovery",
+                "msg": "pick_block attempt: arm stack verified, attempting yellow pick"
+              }
+            },
+            {
+              "type": "skill",
+              "name": "pick_yellow_block",
+              "skill": "pick_block",
+              "args": ["--color", "yellow"],
+              "timeout_s": 90.0
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

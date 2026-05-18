@@ -196,7 +196,13 @@ class FakeMotion(_CtxLeaf):
 
 
 class SkillLeaf(_CtxLeaf):
-    """Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive."""
+    """Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive.
+
+    Captures the subprocess's stdout+stderr to a stable log path at
+    ``runs/_logs/skills/<skill>/latest.log`` so:
+      • the harness operator can tail what each skill is actually doing,
+      • high-skill-author picks it up as failure context on the next invoke.
+    """
 
     def __init__(self, name: str, ctx: TickCtx, skill: str,
                  args: Optional[list[str]] = None, timeout_s: float = 30.0):
@@ -206,6 +212,8 @@ class SkillLeaf(_CtxLeaf):
         self.timeout_s = float(timeout_s)
         self._proc: Optional[subprocess.Popen] = None
         self._start_t: float = 0.0
+        self._log_path: Optional[Path] = None
+        self._log_fh = None
 
     def initialise(self) -> None:
         self._cleanup()
@@ -221,6 +229,25 @@ class SkillLeaf(_CtxLeaf):
             except Exception:
                 pass
         self._proc = None
+        if self._log_fh is not None:
+            try:
+                self._log_fh.close()
+            except Exception:
+                pass
+            self._log_fh = None
+
+    def _open_log(self) -> "subprocess.IO":  # type: ignore[name-defined]
+        log_dir = self.ctx.harness_root / "runs" / "_logs" / "skills" / self.skill
+        log_dir.mkdir(parents=True, exist_ok=True)
+        self._log_path = log_dir / "latest.log"
+        # Truncate on each spawn so the file is "this invocation's log".
+        fh = open(self._log_path, "wb", buffering=0)
+        header = (
+            f"--- {self.skill} spawn {time.strftime('%Y-%m-%dT%H:%M:%S')} "
+            f"args={self.args} ---\n"
+        ).encode()
+        fh.write(header)
+        return fh
 
     def update(self) -> pt_common.Status:
         if self._proc is None:
@@ -231,9 +258,14 @@ class SkillLeaf(_CtxLeaf):
                         f"skill leaf {self.skill!r}: missing {script}",
                         level="error")
                 return pt_common.Status.FAILURE
+            try:
+                self._log_fh = self._open_log()
+            except OSError:
+                self._log_fh = None
             self._proc = subprocess.Popen(
                 [sys.executable, str(script), *self.args],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdout=self._log_fh or subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
             )
             self._start_t = time.time()
             return pt_common.Status.RUNNING
@@ -241,10 +273,41 @@ class SkillLeaf(_CtxLeaf):
         if rc is None:
             if time.time() - self._start_t > self.timeout_s:
                 self._cleanup()
+                if self.ctx.narration is not None:
+                    self.ctx.narration.say(
+                        f"skill leaf {self.skill!r}: timeout after "
+                        f"{self.timeout_s:.1f}s (log: {self._log_path})",
+                        level="error")
                 return pt_common.Status.FAILURE
             return pt_common.Status.RUNNING
         self._proc = None
-        return pt_common.Status.SUCCESS if rc == 0 else pt_common.Status.FAILURE
+        if self._log_fh is not None:
+            try:
+                self._log_fh.close()
+            except Exception:
+                pass
+            self._log_fh = None
+        if rc == 0:
+            if self.ctx.narration is not None:
+                self.ctx.narration.say(
+                    f"skill {self.skill!r}: OK (log: {self._log_path})")
+            return pt_common.Status.SUCCESS
+        # FAILURE: surface the tail of the log via narration so it lands
+        # on evt.log → log-stream → trial dir, and the next author invoke
+        # sees it as failure context.
+        tail = ""
+        if self._log_path and self._log_path.is_file():
+            try:
+                lines = self._log_path.read_text(errors="replace").splitlines()
+                tail = "\n".join(lines[-12:])
+            except OSError:
+                pass
+        if self.ctx.narration is not None:
+            self.ctx.narration.say(
+                f"skill {self.skill!r} FAILED rc={rc} "
+                f"(log: {self._log_path}); tail:\n{tail}",
+                level="error")
+        return pt_common.Status.FAILURE
 
 
 class BusEmit(_CtxLeaf):

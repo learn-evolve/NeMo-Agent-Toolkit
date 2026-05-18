@@ -33,7 +33,7 @@ routes:
 
   "evt.attempt.failure":
     - log-stream
-    - on-streak: { count: 5, target: high-skill-author }
+    - on-streak: { count: 1, target: high-skill-author }   # demo: fire on every failure
 
   "ctl.trial.start":
     - log-stream

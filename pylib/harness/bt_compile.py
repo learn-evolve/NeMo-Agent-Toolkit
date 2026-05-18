@@ -25,6 +25,7 @@ Schema-side node types (`contracts/bt.schema.json`) map as follows:
   always_success / failure  → AlwaysSuccess / AlwaysFailure
   wait                      → Wait
   fake_motion               → FakeMotion
+  service_check             → ServiceCheck
   skill                     → SkillLeaf
   bus_emit                  → BusEmit
   llm_decision              → LLMDecision
@@ -195,6 +196,59 @@ class FakeMotion(_CtxLeaf):
         return pt_common.Status.FAILURE
 
 
+class ServiceCheck(_CtxLeaf):
+    """Check that a harness-supervised service is alive. Never spawns."""
+
+    def __init__(self, name: str, ctx: TickCtx, service: str,
+                 pid_file: Optional[str] = None):
+        super().__init__(name=name, ctx=ctx)
+        self.service = service
+        self.pid_file = pid_file
+
+    def _candidate_pidfiles(self) -> list[Path]:
+        if self.pid_file:
+            return [Path(self.pid_file).expanduser()]
+
+        state = Path(os.environ.get(
+            "HARNESS_STATE", str(self.ctx.harness_root / "state")
+        ))
+        agents = state / "agents"
+        candidates = [
+            agents / "continuous" / f"{self.service}.pid",
+            agents / f"{self.service}.pid",
+        ]
+        # low-ingest also writes its historical pidfile here; keep the
+        # health check compatible with either supervisor convention.
+        if self.service == "low-ingest":
+            candidates.append(agents / "learn.pid")
+        return candidates
+
+    @staticmethod
+    def _pid_alive(path: Path) -> bool:
+        try:
+            pid = int(path.read_text().strip())
+        except (OSError, ValueError):
+            return False
+        if pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def update(self) -> pt_common.Status:
+        for path in self._candidate_pidfiles():
+            if self._pid_alive(path):
+                return pt_common.Status.SUCCESS
+        if self.ctx.narration is not None:
+            self.ctx.narration.say(
+                f"service_check {self.service!r}: not running",
+                level="error",
+            )
+        return pt_common.Status.FAILURE
+
+
 class SkillLeaf(_CtxLeaf):
     """Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive.
 
@@ -331,6 +385,100 @@ class BusEmit(_CtxLeaf):
             self.ctx.narration.say(
                 f"bus_emit (no redis): {self.channel} <- {self.payload}")
         return pt_common.Status.SUCCESS
+
+
+class BusWait(_CtxLeaf):
+    """Block until a message arrives on `channel` (or timeout).
+
+    This is how the BT planner *observes* the continuous planner without
+    calling blocking skills. On `initialise()` we subscribe to the channel
+    and remember the start time. Each `update()` drains pending messages
+    via the listener thread's per-leaf queue on the blackboard. If a
+    matching message arrives within `timeout_ticks`, SUCCESS; otherwise
+    FAILURE.
+
+    Optional `match` is a dict of {key: value} pairs that must equal-match
+    against the parsed JSON payload (use to discriminate between e.g.
+    ctl.task.complete events for different focus colors). When `match` is
+    omitted, any payload on the channel succeeds.
+
+    Ticks are nominally ~10Hz from bt-runner, so timeout_ticks=600 ≈ 60s.
+    """
+
+    def __init__(self, name: str, ctx: TickCtx, channel: str,
+                 timeout_ticks: int = 600,
+                 match: Optional[dict] = None):
+        super().__init__(name=name, ctx=ctx)
+        self.channel = channel
+        self.timeout_ticks = int(timeout_ticks)
+        self.match = match or {}
+        self._tick_count = 0
+        self._subscribed = False
+        self._queue_key = f"_bus_wait_q::{id(self)}"
+
+    def _payload_matches(self, payload) -> bool:
+        if not self.match:
+            return True
+        if not isinstance(payload, dict):
+            return False
+        for k, v in self.match.items():
+            if payload.get(k) != v:
+                return False
+        return True
+
+    def _ensure_subscriber(self) -> None:
+        """Create a per-leaf message queue on the blackboard. The runner's
+        bus listener thread (started in run_tree when any bus_wait exists)
+        appends messages here."""
+        if self._subscribed:
+            return
+        bb = self.ctx.blackboard
+        # bus_wait_subs: { channel: [ (leaf_id, queue_key) ... ] }
+        subs = bb.setdefault("bus_wait_subs", {})
+        subs.setdefault(self.channel, []).append((id(self), self._queue_key))
+        bb.setdefault(self._queue_key, [])
+        self._subscribed = True
+
+    def initialise(self) -> None:
+        self._tick_count = 0
+        self._ensure_subscriber()
+        # Drain anything stale from a previous run.
+        self.ctx.blackboard[self._queue_key] = []
+
+    def update(self) -> pt_common.Status:
+        self._ensure_subscriber()
+        self._tick_count += 1
+        queue = self.ctx.blackboard.get(self._queue_key, [])
+        # Consume in order; succeed on the first match.
+        while queue:
+            raw = queue.pop(0)
+            try:
+                payload = json.loads(raw)
+            except Exception:
+                payload = raw
+            if self._payload_matches(payload):
+                if self.ctx.narration is not None:
+                    self.ctx.narration.say(
+                        f"bus_wait[{self.channel}] matched after "
+                        f"{self._tick_count} ticks: {payload!r}")
+                return pt_common.Status.SUCCESS
+        if self._tick_count >= self.timeout_ticks:
+            if self.ctx.narration is not None:
+                self.ctx.narration.say(
+                    f"bus_wait[{self.channel}] timed out after "
+                    f"{self.timeout_ticks} ticks", level="warn")
+            return pt_common.Status.FAILURE
+        return pt_common.Status.RUNNING
+
+    def terminate(self, new_status) -> None:  # pragma: no cover
+        # Unsubscribe — the queue is left in place but no further messages
+        # will be appended once subs entry is removed.
+        bb = self.ctx.blackboard
+        subs = bb.get("bus_wait_subs", {})
+        entries = subs.get(self.channel, [])
+        subs[self.channel] = [e for e in entries if e[0] != id(self)]
+        if not subs[self.channel]:
+            subs.pop(self.channel, None)
 
 
 _LLM_REQUEST_CHANNEL = "ctl.agent.llm-leaf.request"
@@ -802,6 +950,13 @@ def _compile_node(spec: dict, ctx: TickCtx) -> py_trees.behaviour.Behaviour:
             succeed_at_attempt=spec["succeed_at_attempt"],
             tick_cost=spec.get("tick_cost", 1),
         )
+    if t == "service_check":
+        return ServiceCheck(
+            name=_name_or(spec, f"service:{spec['service']}"),
+            ctx=ctx,
+            service=spec["service"],
+            pid_file=spec.get("pid_file"),
+        )
     if t == "skill":
         return SkillLeaf(
             name=_name_or(spec, f"skill:{spec['skill']}"),
@@ -813,6 +968,13 @@ def _compile_node(spec: dict, ctx: TickCtx) -> py_trees.behaviour.Behaviour:
         return BusEmit(
             name=_name_or(spec, f"emit:{spec['channel']}"),
             ctx=ctx, channel=spec["channel"], payload=spec["payload"],
+        )
+    if t == "bus_wait":
+        return BusWait(
+            name=_name_or(spec, f"wait:{spec['channel']}"),
+            ctx=ctx, channel=spec["channel"],
+            timeout_ticks=spec.get("timeout_ticks", 600),
+            match=spec.get("match"),
         )
     if t == "llm_decision":
         return LLMDecision(
@@ -869,11 +1031,26 @@ def compile_tree(json_tree: dict, ctx: TickCtx, *,
 
 def load_and_compile(path: Path | str, ctx: TickCtx
                      ) -> tuple[dict, py_trees.behaviour.Behaviour]:
-    """Convenience: read JSON tree from `path`, compile, return (raw_tree, root)."""
+    """Convenience: read JSON tree from `path`, compile, return (raw_tree, root).
+
+    Note: `raw_tree` is returned with subtree references already EXPANDED so
+    that downstream walkers (tree_uses_llm, tree_bus_wait_channels) see all
+    nodes — including those nested behind `subtree` leaves. The unexpanded
+    form would silently miss bus_wait nodes inside referenced subtrees,
+    which is what was happening before this change.
+    """
     p = Path(path)
     raw = json.loads(p.read_text())
-    root = compile_tree(raw, ctx, base_dir=p.parent)
-    return raw, root
+    err = validate_tree(raw)
+    if err is not None:
+        raise ValueError(f"tree fails schema: {err}")
+    expanded_root = _expand_subtrees(raw["root"], p.parent, set())
+    expanded = {"version": raw.get("version", 1),
+                "tree_id": raw.get("tree_id"),
+                "description": raw.get("description"),
+                "root": expanded_root}
+    root = _compile_node(expanded_root, ctx)
+    return expanded, root
 
 
 # ── tree-walk helper (used by runner to decide whether to start the LLM
@@ -896,3 +1073,27 @@ def tree_uses_llm(json_tree: dict) -> bool:
                         return True
         return False
     return walk(json_tree.get("root", {}))
+
+
+def tree_bus_wait_channels(json_tree: dict) -> set:
+    """Set of Redis channels referenced by any bus_wait node in the tree.
+    Empty set means no bus_wait nodes; the runner can skip the listener
+    entirely. Used by bt-runner.run_tree() to start the bus listener."""
+    channels: set = set()
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "bus_wait":
+            ch = node.get("channel")
+            if isinstance(ch, str):
+                channels.add(ch)
+        for v in node.values():
+            if isinstance(v, dict):
+                walk(v)
+            elif isinstance(v, list):
+                for item in v:
+                    walk(item)
+
+    walk(json_tree.get("root", {}))
+    return channels

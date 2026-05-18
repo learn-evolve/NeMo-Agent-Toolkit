@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "tree_id": "meta/refine/v1",
-  "description": "Meta-tree: refines another tree via the bt-author skill. Caller sets the target tree path on the bus before launching this tree (channel: ctl.bt-author.request). v1 calls bt-author with --once and emits the result. Promotion to root is a human decision — proposed patches land in proposed/ and are NOT auto-applied. Wire this into your CI / cron / a /bt-author skill, never into root.json.",
+  "tree_id": "meta/refine/v2",
+  "description": "Meta-tree: refines another tree via the supervised bt-author service. bt-author runs as a continuous-service responder ('bt-author serve' under harness up) that subscribes to ctl.bt-author.request and replies on ctl.bt-author.reply. This tree (a) confirms the responder is alive, (b) publishes a refine request the caller should have populated upstream on the same channel — meta/refine is itself launched only after that request is queued, (c) waits for the reply, (d) logs done. Promotion to root is a human decision — proposed patches land in proposed/ and are NOT auto-applied. Wire this into CI / cron / a /bt-author skill, never into root.json.",
   "root": {
     "type": "sequence",
     "name": "refine-pipeline",
@@ -15,15 +15,19 @@
           "tier": "low",
           "agent": "bt-runner",
           "event": "refine.start",
-          "data": {"meta_tree": "meta/refine/v1"}
+          "data": {"meta_tree": "meta/refine/v2"}
         }
       },
       {
-        "type": "skill",
-        "name": "bt-author-respond",
-        "skill": "bt-author",
-        "args": ["respond", "--once"],
-        "timeout_s": 1800.0
+        "type": "service_check",
+        "name": "bt-author-alive",
+        "service": "bt-author"
+      },
+      {
+        "type": "bus_wait",
+        "name": "wait-bt-author-reply",
+        "channel": "ctl.bt-author.reply",
+        "timeout_ticks": 18000
       },
       {
         "type": "bus_emit",

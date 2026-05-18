@@ -1,46 +1,81 @@
 # Architecture
 
-How the pieces fit. One ASCII diagram + the rules each tier follows.
+How the pieces fit. The harness has three concurrent tiers; they talk
+on the Redis bus and on ROS2 topics. **No tier drives another** — they
+are peers reacting to messages.
 
-## The three tiers
+## The three tiers (concurrent peers, not a pipeline)
 
 ```
-┌──────────────────────────────────────────────────────────────────────────┐
-│  HIGH  (Claude Opus 4.7, on-demand)                                      │
-│  ─────────────────────────────                                           │
-│   high-planner      ── emits TrialSpec via emit_trial tool               │
-│   high-postmortem   ── summary.md + proposal.md + proposal.diff per trial│
-│   high-skill-author ── writes a new ~/skills/<name>/skill.py             │
-└──────────────────────────────────────────────────────────────────────────┘
-                                       ▲
-                                       │ ctl.plan.*  evt.log
-                                       │
-┌──────────────────────────────────────────────────────────────────────────┐
-│  MID  (Claude Haiku 4.5, ~2 Hz)                                          │
-│  ──────────────────────────────                                          │
-│   mid-corrector   ── tool-use: propose_amend(op, target, value) | skip   │
-│                      streams reasoning to evt.annotate                   │
-│                      drops in-flight call when newer tick arrives        │
-└──────────────────────────────────────────────────────────────────────────┘
-                                       ▲
-                                       │ obs.*  ctl.trial.result  evt.log
-                                       │
-┌──────────────────────────────────────────────────────────────────────────┐
-│  LOW  (Python, deterministic, single-tick latency)                       │
-│  ──────────────────────────────────────────────                          │
-│   low-ingest      ── psubscribe("*"); dispatch per routes.yaml           │
-│   low-executor    ── validate PlanAmend against schema → ROS bridge      │
-│   log-stream      ── owns runs/<trial>/  (9-file canonical layout)       │
-│   bag-recorder    ── ros2 bag per trial → runs/<trial>/bag/              │
-│   episode-close   ── finalize trial dir, write index.json                │
-│   bt-runner       ── tick a JSON tree via py_trees                       │
-│   bt-author       ── stub: edit a tree, emit JSON Patch                  │
-│   online-planner  ── one tick of point-to-point planning → act.cmd       │
-│   observe, reset  ── single-shot grounding skills                        │
-└──────────────────────────────────────────────────────────────────────────┘
-                                       │
-                                       │  obs.*  act.cmd  (Redis bus)
-                                       ▼
+╔══════════════════════════════════════════════════════════════════════════╗
+║ TIER 3 — Skill-author cloud loop (Claude Opus 4.7, on-demand)            ║
+║ ─────────────────────────────────────────────────────────────            ║
+║   high-skill-author ── writes new ~/skills/<name>/{SKILL.md, skill.py}   ║
+║                        or amends a subtree on evt.attempt.failure streak ║
+║   high-postmortem   ── per-trial summary.md / proposal.md / proposal.diff║
+║   high-planner      ── (mostly idle in the continuous model)             ║
+║   mid-corrector     ── ~2 Hz: proposes ctl.plan.amend from rolling buffer║
+╚══════════════════════════════════════════════════════════════════════════╝
+                ▲                                            │
+                │ evt.attempt.failure (streak)               │ amends
+                │ evt.task.progress (buffer)                 ▼
+                │ ctl.task.complete (buffer)            ctl.plan.amend
+                │
+╔══════════════════════════════════════════════════════════════════════════╗
+║ TIER 2 — BT planner (bt-runner; one process)                             ║
+║ ─────────────────────────────────────────                                ║
+║                                                                          ║
+║   The BT SIGNALS the continuous planner and OBSERVES its events.         ║
+║   It NEVER calls a blocking pick/arm/perception skill leaf.              ║
+║                                                                          ║
+║   emit:  bus_emit ctl.task.set  / ctl.goal.override                      ║
+║          bus_emit ctl.trial.start / ctl.trial.go / ctl.trial.stop        ║
+║   obs:   bus_wait ctl.task.complete (with match: focus=<color>)          ║
+║          bus_wait evt.task.progress / evt.stuck.detected                 ║
+║                                                                          ║
+║   Composed via subtrees:                                                 ║
+║     root.json    → observe-once + parallel { low-ingest, trial-loop,     ║
+║                                              janitor, harvest }          ║
+║     trial-loop   → set task, start trial, wait on completion, stop trial ║
+╚══════════════════════════════════════════════════════════════════════════╝
+                ▲                                            │
+                │ ctl.task.complete                          │ ctl.task.set
+                │ evt.task.progress / evt.stuck.detected     │ ctl.goal.override
+                │                                            ▼
+╔══════════════════════════════════════════════════════════════════════════╗
+║ TIER 1 — Continuous planner (long-running, concurrent peer services)     ║
+║ ─────────────────────────────────────────────────────────────            ║
+║                                                                          ║
+║   These are the REAL planner. They run forever and react to small bus    ║
+║   messages. `harness up continuous` starts them as a group.              ║
+║                                                                          ║
+║   goal_router         redis ctl.goal.override+ctl.task.set →             ║
+║                       ROS /arm_goal, /task/prompt,                       ║
+║                       /arm_goal_override_active                          ║
+║   task_supervisor     color-cycle state machine; emits ctl.task.set,     ║
+║                       evt.task.progress, ctl.task.complete               ║
+║   task_filter_node    YOLO Detection3DArray → /arm_goal,                 ║
+║                       gated by /task/prompt and the override-active      ║
+║                       hold so it does not clobber overrides              ║
+║   sampling_controller MPPI rollouts toward /arm_goal → /ik_delta +       ║
+║                       /mars/arm/goto_js (search disabled — perception is ║
+║                       the goal source)                                   ║
+║   base_explore        nudges /cmd_vel toward detections (slew-limited)   ║
+║   vlm_depth_guide     detects EE-stuck while a target is held; asks the  ║
+║                       claude-shim for a Cartesian correction; publishes  ║
+║                       ctl.goal.override                                  ║
+║   perception_bridge   cloud-perception (innate-cloud) ↔ ROS bridge       ║
+║   innate_logger       structured event logger                            ║
+║   innate_uninavid     navigation safety layer (/cmd_vel → /cmd_vel_scaled)║
+║   innate_training_node training job management                           ║
+║                                                                          ║
+║   Plus low-tier infra: low-ingest, low-executor, log-stream,             ║
+║                        bag-recorder, episode-close.                      ║
+╚══════════════════════════════════════════════════════════════════════════╝
+                ▲                                            │
+                │ obs.* (proprio, image)                     │ act.cmd, /cmd_vel,
+                │                                            │ /mars/arm/goto_js
+                │                                            ▼
                               ┌────────────────────┐
                               │  obs_bridge (ROS2) │  innate-os/ros2_ws
                               │  Redis ↔ ROS pipes │
@@ -49,6 +84,13 @@ How the pieces fit. One ASCII diagram + the rules each tier follows.
                                        ▼
                                    the robot
 ```
+
+The previous version of this diagram drew the tiers as a downward
+pipeline with directional arrows. That was misleading: every tier is a
+peer on the bus, and the arrows above show *which channels each tier
+emits* and *which it subscribes to*. The same channel (e.g.
+`ctl.task.complete`) appears on both sides because tier-2 emits it via
+task_supervisor (a tier-1 service) and tier-3 reads it from a buffer.
 
 ## Tier rules
 

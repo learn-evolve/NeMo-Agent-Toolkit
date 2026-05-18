@@ -30,6 +30,8 @@ state/logs/
 # pidfiles + stdout/stderr captures for long-running agent subprocesses
 state/agents/*.pid
 state/agents/*.log
+state/agents/**/*.pid
+state/agents/**/*.log
 
 # --- datasets (large training artifacts; pushed to HF, not git) ---
 datasets/yolo-queue/

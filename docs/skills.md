@@ -152,7 +152,7 @@ harness reset
 
 ### `pick_block`
 
-Innate-os primitive: picks a colored block off the work surface using `maurice_arm_planner` (CHOMP backend) + color-blob perception. `--color {yellow,red,blue,green,orange}`.
+Legacy innate-os primitive. The active arm path is the continuous `sampling_controller`; use the task loop plus `inspect_scene` instead of CHOMP-backed one-shot picks.
 
 ### `stuck_recovery`
 

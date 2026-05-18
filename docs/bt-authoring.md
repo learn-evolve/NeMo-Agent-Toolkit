@@ -46,9 +46,44 @@ Every node has `type` (required) and `name` (optional but recommended — appear
 | `fake_motion` | `succeed_at_attempt`, `tick_cost`? | Test leaf — succeeds on the Nth retry. Useful inside Retry. |
 | `skill` | `skill`, `args`?, `timeout_s`? | Spawn `~/skills/<skill>/skill.py` as a subprocess. RUNNING while alive. SUCCESS on exit 0. **Set `timeout_s: 1800` for Opus-driven or OpenEvolve leaves; default 30.** |
 | `bus_emit` | `channel`, `payload` | Publish JSON to a Redis channel. SUCCESS unless Redis is down. |
+| `bus_wait` | `channel`, `timeout_ticks`?, `match`? | **Block until a matching message arrives on a Redis pubsub channel.** This is the BT's way to OBSERVE the continuous planner without calling blocking skills. `match` is an optional `{key: value}` equality filter on the JSON payload (omit to succeed on any message). `timeout_ticks` defaults to 600 (≈60s at 10Hz). Returns SUCCESS on match, FAILURE on timeout. |
 | `llm_decision` | `prompt`, `output_schema_ref`?, `model`?, `cache_key`? | Event-driven LLM request: publishes on `ctl.agent.llm-leaf.request`, RUNNING until reply lands on `ctl.agent.llm-leaf.reply`. Cached per `cache_key` per trial. Without a live responder (run `harness bt respond`), uses a stub reply. |
 | `subtree` | `path` | Inline the root of another tree file at this position. Relative to the parent tree's directory. Compiler expands + re-validates; cycles caught at compile time. |
 | `push_and_prune` | (all optional) `min_age_s`, `max_per_tick`, `require_confirm`, `dry_run`, `delete_h5_on_failure` | The janitor leaf. See [`hf-and-disk.md`](hf-and-disk.md). |
+
+### The bus_emit + bus_wait pattern (THE primary BT idiom)
+
+This is how the BT planner interacts with the continuous planner. The
+BT signals what it wants and waits to be told it happened. **Do not
+write subtrees that call blocking pick/arm/perception skill leaves** —
+those are the wrong layer; the continuous services do that work and the
+BT just signals + observes.
+
+```json
+{
+  "type": "sequence",
+  "children": [
+    {"type": "bus_emit",
+     "channel": "ctl.task.set",
+     "payload": {"color": "yellow", "shape": "block",
+                 "prompt": "find a yellow block",
+                 "crate_xyz": [0.20, -0.25, 0.20]}},
+    {"type": "selector",
+     "children": [
+       {"type": "bus_wait",
+        "channel": "ctl.task.complete",
+        "match": {"focus": "yellow"},
+        "timeout_ticks": 900},
+       {"type": "always_success", "name": "timeout-fallback"}
+     ]}
+  ]
+}
+```
+
+The continuous services that listen for `ctl.task.set` and emit
+`ctl.task.complete` are `task_supervisor`, `task_filter_node` (via the
+goal_router bridge to `/task/prompt`), etc. See [`architecture.md`]
+(architecture.md) for the full channel↔service map.
 
 ## Minimal examples
 

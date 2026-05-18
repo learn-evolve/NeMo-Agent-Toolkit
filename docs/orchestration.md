@@ -16,30 +16,44 @@ root.json (sequence)
 │
 ├── parallel "orchestrate-and-loop"  (policy: success_on_one)
 │   │
-│   ├── skill "ingest-daemon"        ──→  low-ingest serve (subscribes to *, dispatches per routes.yaml)
+│   ├── skill "ingest-daemon"        ──→  low-ingest serve (psubscribe *, dispatches per routes.yaml)
 │   │
-│   ├── subtree "trial-loop"          → subtrees/trial-loop.json
+│   ├── subtree "trial-loop"          → subtrees/trial-loop.json  (v3-event-driven)
 │   │       retry(n=3):
 │   │         sequence:
-│   │           bus_emit: evt.trial.iter
-│   │           subtree: ground-state
-│   │           bus_emit: ctl.trial.start
-│   │           bus_emit: ctl.trial.go
-│   │           wait: settle
-│   │           bus_emit: ctl.trial.stop
-│   │           bus_emit: trial.iter.end
+│   │           bus_emit  ctl.task.set    (color + crate_xyz; signals continuous planner)
+│   │           bus_emit  ctl.trial.start (log-stream + bag-recorder open the trial)
+│   │           bus_emit  ctl.trial.go
+│   │           selector:                  (wait for completion OR timeout)
+│   │             bus_wait ctl.task.complete (match: focus=yellow, timeout=900 ticks)
+│   │             always_success           (timeout fallback — closes the trial cleanly)
+│   │           bus_emit  ctl.trial.stop
+│   │           bus_emit  evt.log episode-close-req
 │   │
-│   └── subtree "janitor"             → subtrees/janitor.json
+│   ├── subtree "janitor"             → subtrees/janitor.json
+│   │       retry(n=1M):
+│   │         sequence:
+│   │           wait_seconds: 3600
+│   │           bus_emit: janitor.cycle.start
+│   │           push_and_prune:  min_age_s=3600, require_confirm=true,
+│   │                            max_per_tick=8, delete_h5_on_failure=true
+│   │           bus_emit: janitor.cycle.done
+│   │
+│   └── subtree "harvest"             → subtrees/harvest.json
 │           retry(n=1M):
 │             sequence:
-│               wait_seconds: 3600
-│               bus_emit: janitor.cycle.start
-│               push_and_prune:  min_age_s=3600, require_confirm=true,
-│                                max_per_tick=8, delete_h5_on_failure=true
-│               bus_emit: janitor.cycle.done
+│               wait_seconds: 900     (15-min gate)
+│               skill data-harvester  (extracts YOLO crops + grasp samples)
 │
 └── bus_emit "evt.root.done"
 ```
+
+**The BT does NOT call blocking pick/arm skill leaves.** Instead it
+emits small bus messages and `bus_wait`s on the continuous planner's
+response. The continuous services (`task_filter_node`, `task_supervisor`,
+`sampling_controller`, `base_explore`, `vlm_depth_guide`, `goal_router`
++ the cloud nodes) run forever as peers; the BT is the conductor, not
+the orchestra.
 
 ## Why `success_on_one` on the parallel
 
@@ -53,17 +67,38 @@ The three siblings have different terminal expectations:
 
 ## The trial-loop subtree
 
-`subtrees/trial-loop.json`. One iteration:
+`subtrees/trial-loop.json` (`tree_id: subtree/trial-loop/v3-event-driven`).
+One iteration:
 
-1. **Announce** — `bus_emit evt.trial.iter`
-2. **Ground state** — `subtree observe-once` so the trial knows the bot's starting condition
-3. **`ctl.trial.start`** — routed (per `routes.yaml`) to `log-stream` (opens `runs/<exp>/trials/<id>/`), `bag-recorder` (spawns ros2 bag), `if-no-plan: high-planner` (one-shot planner invocation when `runs/plans/<exp>.json` is empty)
-4. **`ctl.trial.go`** — routed to `log-stream` only; this is when the actual skill chain would fire (today: just a `wait` placeholder)
-5. **`wait` settle** — placeholder for the real per-trial skill chain
-6. **`ctl.trial.stop`** — routed to `log-stream` (finalize sidecars + h5), `bag-recorder` (SIGINT + wait for bag.READY), `high-postmortem` (writes summary/proposal/diff), `episode-close` (waits for postmortem + bag, writes index.json, narrates `episode.push.deferred`)
-7. **`evt.episode.close.request`** — terminal marker
+1. **Set task** — `bus_emit ctl.task.set` with `{color, shape, prompt,
+   crate_xyz}`. `goal_router` bridges this to ROS `/task/prompt` so
+   `task_filter_node` reparses its focus at runtime. `task_supervisor`
+   also reads it via redis to align its color-cycle.
+2. **`ctl.trial.start`** — routed (per `routes.yaml`) to `log-stream`
+   (opens `runs/<exp>/trials/<id>/`), `bag-recorder` (spawns ros2 bag),
+   `if-no-plan: high-planner` (one-shot planner invocation when
+   `runs/plans/<exp>.json` is empty).
+3. **`ctl.trial.go`** — routed to `log-stream` only; marks "now the
+   continuous planner should be working on this trial."
+4. **Wait for completion** — `bus_wait ctl.task.complete` with
+   `match: {focus: <color>}` and `timeout_ticks: 900` (≈90s at 10Hz).
+   The continuous planner (`task_supervisor`) emits this when its
+   timeout-driven cycle decides the focus is done. Wrapped in a
+   selector with `always_success` so wall-clock timeouts still close
+   the trial cleanly rather than failing the whole retry.
+5. **`ctl.trial.stop`** — routed to `log-stream` (finalize sidecars +
+   h5), `bag-recorder` (SIGINT + wait for bag.READY),
+   `high-postmortem` (writes summary/proposal/diff), `episode-close`
+   (waits for postmortem + bag, writes index.json, optionally pushes to
+   HuggingFace).
+6. **`evt.log episode-close-req`** — terminal marker.
 
-**Today this subtree is a placeholder** — step 5 is `wait` ticks instead of a real skill chain. The structure is right; the work goes inside that `wait`. The natural next step is to swap `wait` for the trial-specific subtree that the high-planner emits.
+**The actual perception + planning + control happens entirely outside
+this subtree** — in the long-running continuous services. The BT just
+signals "go work on this focus" and waits to be told "done." If you
+want to author a new trial behavior, do it by adding/refining a
+continuous service (e.g. a new state-machine in task_supervisor), not
+by stuffing skill leaves into this subtree.
 
 ## The janitor subtree
 
@@ -82,19 +117,25 @@ The `push_and_prune` leaf does the actual work — see [`hf-and-disk.md`](hf-and
 
 ## Where to put trial-specific work
 
-A real trial-iteration looks like:
+**Not in the BT.** Trial behavior lives in the continuous services. To
+change how a trial runs:
 
-```
-sequence "trial-N":
-  - subtree observe-once
-  - skill reset
-  - bus_emit ctl.trial.start (with trial_id, exp_id)
-  - subtree per-trial-skill-chain      ◀────── you write this
-  - bus_emit ctl.trial.stop
-  - subtree wait-for-stop-fanout       ◀────── waits for log-stream + bag-recorder + postmortem
-```
+- Different focus color or shape → emit a different `ctl.task.set`
+  payload from the BT (or override at runtime via
+  `redis-cli publish ctl.task.set '{"color":"red"}'`).
+- Different completion semantics → change `task_supervisor` (when it
+  decides to emit `ctl.task.complete`).
+- Different stuck-recovery policy → change `vlm_depth_guide` (when it
+  decides the EE is stalled and what correction to propose).
+- Different approach trajectory → change `sampling_controller` (MPPI
+  knobs: rollout horizon, noise sigma, smoothness weight) or its SEARCH
+  poses.
+- Different perception focus → change `task_filter_node`'s VLM tick or
+  the heuristic prefilter.
 
-The HIGH planner generates `per-trial-skill-chain` as the `skill_chain` field of a `TrialSpec`. Today there's no auto-conversion from TrialSpec → subtree JSON — that's the bt-author Phase B job.
+The BT remains the simple, schema-validated, LLM-editable signaler.
+That separation of concerns is the whole point of the continuous-planner
+architecture: small messages between large, durable services.
 
 ## Editing root without breaking it
 

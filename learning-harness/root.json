@@ -1,7 +1,7 @@
 {
   "version": 1,
   "tree_id": "learning-harness/root/v1",
-  "description": "The BT to rule them all. Top-level orchestrator: brings up the 3-tier ingest daemon (low-ingest) in parallel with a looping trial-loop subtree, with a 1-shot ground-state observation before the loop opens. Designed to be the default tree loaded by `harness start`. Composes other trees via the `subtree` leaf — keep this file thin; put real behavior in subtrees/.",
+  "description": "The BT to rule them all. Top-level orchestrator: checks that the Redis ingest daemon (low-ingest) is supervised by harness up, then runs a looping trial-loop subtree, janitor, and harvest workers in parallel after a 1-shot ground-state observation. Designed to be the default tree loaded by `harness start`. Composes other trees via the `subtree` leaf; keep this file thin and put real task behavior in subtrees/.",
   "root": {
     "type": "sequence",
     "name": "root",
@@ -19,6 +19,15 @@
         }
       },
       {
+        "type": "bus_emit",
+        "name": "narrator-wake",
+        "channel": "ctl.task.set",
+        "payload": {
+          "prompt": "Harness online. Continuous control engaged. Starting trial.",
+          "meta": {"source": "root", "reason": "boot_announce"}
+        }
+      },
+      {
         "type": "subtree",
         "name": "ground-state",
         "path": "subtrees/observe-once.json"
@@ -26,14 +35,12 @@
       {
         "type": "parallel",
         "name": "orchestrate-and-loop",
-        "policy": "success_on_one",
+        "policy": "success_on_all",
         "children": [
           {
-            "type": "skill",
+            "type": "service_check",
             "name": "ingest-daemon",
-            "skill": "low-ingest",
-            "args": ["start"],
-            "timeout_s": 86400.0
+            "service": "low-ingest"
           },
           {
             "type": "subtree",

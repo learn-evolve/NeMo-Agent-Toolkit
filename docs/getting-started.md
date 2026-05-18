@@ -31,11 +31,54 @@ export ANTHROPIC_API_KEY="$(cat ~/.learning-harness/state/secrets/anthropic.txt)
 ## 3. Bring up the stack
 
 ```sh
-harness up              # redis (required) + obs_bridge (if ros2 sourced) + agents
+harness up              # redis → obs_bridge → continuous-planner services → agents
 harness status          # state table — every component should be `up`
 ```
 
-If you don't have ROS sourced, `obs_bridge` skips cleanly with a warning. Without it you can still run pure-engine trees (no rosbag, no real act.cmd).
+`harness up` brings four groups up in dependency order:
+
+| Group                  | Purpose                                                                  | Skip flag             |
+|------------------------|--------------------------------------------------------------------------|-----------------------|
+| `redis`                | The bus (required).                                                      | — (always required)   |
+| `obs_bridge`           | ROS2 ↔ Redis pipe. Needs `ros2` on PATH.                                 | `--no-ros`            |
+| `continuous`           | Tier-1 planner services (see below).                                     | `--no-continuous`     |
+| `agents`               | innate-os agents (harness_agent, role_agent).                            | `--no-agents`         |
+
+The **`continuous` group** is the real planner — long-running peer services
+that react to bus + ROS messages:
+
+| Service                | What it does                                                              |
+|------------------------|---------------------------------------------------------------------------|
+| `goal_router`          | redis `ctl.goal.override` + `ctl.task.set` → ROS `/arm_goal` + `/task/prompt` + `/arm_goal_override_active` |
+| `task_supervisor`      | color-cycle state machine; emits `ctl.task.set`, `evt.task.progress`, `ctl.task.complete` |
+| `base_explore`         | nudges `/cmd_vel` toward detections (slew-rate-limited, smooth)           |
+| `vlm_depth_guide`      | detects EE-stall + asks claude-shim for Cartesian correction              |
+| `task_filter_node`     | YOLO Detection3DArray → `/arm_goal` gated by `/task/prompt`               |
+| `sampling_controller`  | MPPI rollouts toward `/arm_goal`; SEARCH mode when idle (chill defaults: 10s idle, 4s dwell) |
+| `perception_bridge`    | cloud-perception ↔ ROS bridge (`innate-os/ros2_ws/src/cloud/perception_bridge`) |
+| `innate_logger`        | structured ROS event logger                                               |
+| `innate_uninavid`      | navigation safety layer (`/cmd_vel` → `/cmd_vel_scaled`)                  |
+| `innate_training_node` | training job management                                                   |
+
+Granular control:
+
+```sh
+harness up continuous                # just bring up the planner tier
+harness up goal_router               # one service by name
+harness down sampling_controller     # stop one service
+harness status                       # per-component table
+```
+
+Sampling-controller search behavior is env-overridable:
+
+```sh
+HARNESS_ARM_SEARCH_ENABLED=true HARNESS_ARM_SEARCH_IDLE_SEC=10.0 \
+  HARNESS_ARM_SEARCH_DWELL_SEC=4.0 harness up sampling_controller
+```
+
+If you don't have ROS sourced, `obs_bridge`, `sampling_controller`,
+`task_filter_node`, and the four `innate_*` cloud nodes skip cleanly
+with a warning. Without ROS you can still run pure-engine trees.
 
 ## 4. First — a pure-engine smoke
 
@@ -53,13 +96,20 @@ That runs `learning-harness/smoke-root.json` to SUCCESS. You should see `[bt-run
 harness start                       # runs learning-harness/root.json (the default)
 ```
 
-This brings up the parallel composite `ingest-daemon ‖ trial-loop ‖ janitor`. Concretely:
+This brings up the parallel composite `ingest-daemon ‖ trial-loop ‖ janitor ‖ harvest`. Concretely:
 
 - **ingest-daemon** — `low-ingest` subscribes to every bus channel and dispatches per `contracts/routes.yaml`.
-- **trial-loop** — wraps the trial lifecycle (reset → publish ctl.trial.start → run skill chain → publish ctl.trial.stop) in a retry. Real per-trial work goes inside this subtree.
+- **trial-loop** (`subtrees/trial-loop.json`, `v3-event-driven`) — wraps a
+  retry-loop around one trial iteration. Each iter emits `ctl.task.set` /
+  `ctl.trial.start` / `ctl.trial.go`, then `bus_wait`s on
+  `ctl.task.complete` (with a fallback `always_success` so wall-clock
+  timeouts close the trial), then emits `ctl.trial.stop`. **No blocking
+  pick/arm skill leaves** — the continuous services do all the work; the
+  BT just signals + observes.
 - **janitor** — hourly: `push_and_prune` walks `runs/` for trial dirs older than 1h, batches HF upload, verifies via repo file listing, then prunes heavy files (bag, h5 on failure, jsonl bodies > 1MB).
+- **harvest** — pulls YOLO crops + grasp samples from finalized trials for fine-tuning.
 
-`success_on_one` on the parallel means: the tree completes when *any* of the three finishes. By design ingest-daemon and janitor run forever; trial-loop is `retry(n=3)` over trial iterations, so it's the natural terminator.
+`success_on_one` on the parallel means: the tree completes when *any* of the children finishes. By design ingest-daemon, janitor, and harvest run forever; trial-loop is `retry(n=3)` over trial iterations, so it's the natural terminator.
 
 ## 6. Watch a trial
 

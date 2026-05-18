@@ -81,6 +81,91 @@ channels:
       pose_target: object?     # free-form; reset_executor currently logs only
     purpose: Ask the bot to reset to a pose. Reply via obs.ready.
 
+  # ──────────── Control / Continuous-planner interface ────────────
+  #
+  # The continuous services (task_filter_node, sampling_controller,
+  # base_explore, goal_router, task_supervisor, vlm_depth_guide) are the
+  # real planner. They run forever and react to small bus messages.
+  # The BT planner (bt-runner) does NOT call blocking arm/perception
+  # skills; it sets the task, watches progress events, and decides when
+  # to stop the trial or escalate.
+
+  - name: ctl.task.set
+    direction: bus→bot
+    payload:
+      ts: float
+      color: str?
+      shape: str?
+      prompt: str?              # alternative to color/shape — free text
+      crate_xyz: [float, float, float]?
+      meta: object?
+    purpose: |
+      Set the focus task for the continuous planner. goal_router bridges
+      this to ROS /task/prompt (std_msgs/String) so task_filter_node
+      reparses its focus color/shape at runtime. Either {color, shape} or
+      {prompt} must be provided.
+
+  - name: ctl.goal.override
+    direction: bus→bot
+    payload:
+      x: float
+      y: float
+      z: float
+      qx: float?
+      qy: float?
+      qz: float?
+      qw: float?
+      frame_id: str?            # default base_link
+      meta: object?
+    purpose: |
+      One-shot Cartesian goal that supersedes task_filter for ~3s. Sources:
+      task_supervisor (color-cycle refocus), vlm_depth_guide (stuck-correction),
+      a human (manual override). goal_router forwards as /arm_goal PoseStamped
+      AND pulses /arm_goal_override_active so task_filter yields publication.
+
+  - name: ctl.task.complete
+    direction: bot→bus
+    payload:
+      ts: float
+      focus: str                # color that just completed
+      next: str?                # next color in the cycle, if any
+      reason: str               # "timeout" | "success" | "user_interrupt"
+      elapsed_s: float
+    purpose: |
+      The continuous planner believes one focus-task is done. task_supervisor
+      emits this on cycle. The BT trial-loop subtree blocks on this event
+      (bus_wait) to decide when to close the current trial.
+
+  - name: evt.task.progress
+    direction: bot→bus
+    rate_hz: 0.3
+    payload:
+      ts: float
+      focus: str
+      elapsed_s: float
+      arm_state_age_s: float?
+      detection_age_s: float?
+      idx: int
+      cycle: [str]
+      refocuses: int
+      completes: int
+    purpose: |
+      Periodic ping from task_supervisor describing where the continuous
+      planner is in the color cycle. mid-corrector reads to spot stalls.
+
+  - name: evt.stuck.detected
+    direction: bot→bus
+    payload:
+      ts: float
+      source: str               # "vlm_depth_guide" | etc.
+      target: object?           # detection that's been held (track id, class, xyz)
+      ee_xyz: [float, float, float]?
+      stuck_for_s: float
+    purpose: |
+      Continuous planner observed the arm stalled with a target in view.
+      vlm_depth_guide emits this just before/after it asks the VLM for a
+      correction and republishes ctl.goal.override.
+
   # ──────────── Control / Trial lifecycle ────────────
   - name: ctl.trial.start
     direction: bus→bus

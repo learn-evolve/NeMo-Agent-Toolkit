@@ -18,27 +18,57 @@ Re-running is safe; every step is idempotent. The script will:
 3. **Link** `~/skills` and `~/agents` into each tool's expected path.
 4. **Wire shell** by appending one `source` line to `~/.zshrc` / `~/.bashrc`.
 
+## Architecture — three tiers (continuous + BT + skill-author)
+
+The harness no longer drives the robot by composing blocking pick/arm
+skill leaves inside a behavior tree. Instead, three concurrent tiers
+talk to each other on the Redis bus:
+
+```
+TIER 1 — Continuous planner (the REAL planner; long-running, peer services)
+  goal_router          task_supervisor      base_explore
+  vlm_depth_guide      task_filter_node     sampling_controller
+  perception_bridge    innate_logger        innate_uninavid
+  innate_training_node
+
+TIER 2 — BT planner (bt-runner; signals the continuous planner)
+  emits:    ctl.task.set, ctl.goal.override, ctl.trial.start/go/stop
+  observes: ctl.task.complete, evt.task.progress, evt.stuck.detected (bus_wait)
+
+TIER 3 — Skill-author loop (Cloud Claude Opus; rewrites code on failure)
+  evt.attempt.failure → on-streak count=1 → high-skill-author
+  → writes new ~/skills/<name>/{SKILL.md, skill.py} or amends a subtree
+```
+
+The BT planner **never** calls a blocking `pick_block` / `arm_move_to_xyz`
+skill. The legacy subtrees that did are quarantined under
+`learning-harness/subtrees/_legacy/`. The canonical trial subtree
+(`subtrees/trial-loop.json`) just emits `ctl.task.set` and `bus_wait`s on
+`ctl.task.complete`.
+
 ## Run the autonomous loop end-to-end
 
-The harness is a self-evolving robot orchestrator: a BT runs trial after trial,
-on every FAILURE the on-streak rule dispatches `high-skill-author` (Cloud
-Claude Opus) to author or amend the missing skill/subtree, and the next trial
-picks up the new code automatically.
-
-### 1. Stand up the supporting services
+### 1. Bring up the stack
 
 ```sh
-# Redis (the bus) — natively installed redis-server already works on this host:
-redis-cli ping       # PONG ⇒ already up
+# One command stands up everything in dependency order:
+harness up         # redis → obs_bridge → continuous-planner services → agents
+harness status     # per-component table
 
-# Claude CLI shim (OpenAI-compatible front for `claude` CLI; no API key needed):
-harness claude-shim status      # if "down", → `harness claude-shim up`
+# Granular control:
+harness up continuous          # just the planner tier
+harness up goal_router         # one continuous service
+harness up --no-continuous     # skip the planner tier
+harness down continuous        # stop the planner tier
+
+# Claude CLI shim (OpenAI-compatible front for the `claude` CLI; no API key):
+harness claude-shim status     # if "down", → `harness claude-shim up`
 
 # 3-tier orchestrator (low-ingest):
-harness learn start             # idempotent; reports `up pid=<N>` if already running
+harness learn start            # idempotent; reports `up pid=<N>` if already running
 
 # Watch every stream in one tmux:
-~/innate-os/scripts/launch_harness_tmux.sh   # 7-pane: bus, ROS log, author log, postmortem log, low-ingest, vlm feedback, shell
+~/innate-os/scripts/launch_harness_tmux.sh
 ```
 
 ### 2. Run the root BT
@@ -50,13 +80,21 @@ harness start --max-ticks 200000 --trace
 ```
 
 The BT:
-1. `observe-once` — captures ground state
-2. `parallel`: `low-ingest` daemon ‖ `trial-loop` ‖ `janitor` ‖ `harvest`
-3. `trial-loop`: Retry(n=3) over { `ctl.trial.start` → real-work subtree → `ctl.trial.stop` → `episode-close` }
-4. The real-work subtree today is `subtrees/pick_with_setup.json`:
-   `launch_arm_stack` (ensures ROS planner + perception are up) → `pick_all_yellow_to_crate`
-5. Each `evt.attempt.failure` fires `high-skill-author` (on-streak count=1, see `contracts/routes.yaml`).
-6. Each `ctl.trial.stop` fires `episode-close` which writes `runs/<trial>/` (episode.h5 + 8 JSONL sidecars) and pushes to HuggingFace (set `~/.cache/huggingface/token`).
+1. `observe-once` — captures ground state.
+2. `parallel`: `low-ingest` daemon ‖ `trial-loop` ‖ `janitor` ‖ `harvest`.
+3. `trial-loop` (`subtrees/trial-loop.json`, `v3-event-driven`):
+   `bus_emit ctl.task.set` → `bus_emit ctl.trial.start/go` →
+   `bus_wait ctl.task.complete` (selector with `always_success` fallback so
+   timeouts close the trial cleanly) → `bus_emit ctl.trial.stop` →
+   `bus_emit evt.log episode-close-req`. **No blocking skill leaves.**
+4. The continuous services pick up `ctl.task.set` (via goal_router's
+   bridge to ROS `/task/prompt`) and drive perception, planning, and the
+   base concurrently.
+5. Each `evt.attempt.failure` fires `high-skill-author` (on-streak count=1,
+   see `contracts/routes.yaml`).
+6. Each `ctl.trial.stop` fires `episode-close` which writes
+   `runs/<trial>/` (episode.h5 + 8 JSONL sidecars) and pushes to
+   HuggingFace (set `~/.cache/huggingface/token`).
 
 ### 3. Manually invoke the author (for testing the autonomy plumbing)
 
@@ -98,7 +136,7 @@ redis-cli psubscribe 'evt.attempt.*' 'skill.authored*' 'ctl.trial.*'
 harness learn stop
 harness claude-shim down
 # Kill any spawned ros2 launch / harness-managed subprocesses:
-pkill -f "moveit_chomp_planner_node|seg_localize_track_node|bt-runner/skill"
+pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
 ```
 
 ## Current known gaps (TODO)

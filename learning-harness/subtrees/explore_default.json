@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "tree_id": "subtree/explore_default/v1",
+  "description": "Default exploration tree — the BT's no-task fallback. Signals the continuous planner to keep looking around (task_filter: 'find any block'; base_explore: roam and turn toward detections; sampling_controller: SEARCH mode when idle). Emits periodic progress markers so log-stream + mid-corrector see the trial is alive. Never claims a specific completion — exploration runs as long as the BT is up. Per-task trees (pick_and_place_loop.json, …) bypass this by running standalone via `harness bt run <task>.json`.",
+  "root": {
+    "type": "sequence",
+    "name": "explore-default",
+    "children": [
+      {"type": "bus_emit", "name": "set-explore-task", "channel": "ctl.task.set",
+       "payload": {"prompt": "look around and find graspable objects",
+                   "shape": "block",
+                   "meta": {"source": "explore_default", "mode": "explore"}}},
+      {"type": "retry", "name": "heartbeat-forever", "n": 1000000,
+       "child": {
+         "type": "sequence",
+         "name": "heartbeat-iter",
+         "children": [
+           {"type": "wait_seconds", "name": "30s-tick", "seconds": 30.0},
+           {"type": "bus_emit", "name": "explore-heartbeat", "channel": "evt.log",
+            "payload": {"tier": "low", "agent": "explore_default",
+                        "event": "explore.heartbeat",
+                        "data": {"mode": "explore"}}}
+         ]
+       }}
+    ]
+  }
+}

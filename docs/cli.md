@@ -25,13 +25,35 @@ Everything dispatches through one entry point. `harness <cmd> --help` for per-su
 
 | Command | What |
 |---|---|
-| `harness up [--no-ros] [--no-agents] [<comp>]` | Bring stack up in dependency order (redis → obs_bridge → innate-os agents). `<comp>` to bring up only one. |
+| `harness up [--no-ros] [--no-continuous] [--no-agents] [<comp>]` | Bring stack up in dependency order: redis → obs_bridge → **continuous** (the planner tier) → innate-os agents. `<comp>` to bring up only one. |
+| `harness up continuous` | Just the continuous-planner tier (10 services — see below). |
+| `harness up <service>` | One named service. Recognized names include all continuous services: `goal_router`, `task_supervisor`, `base_explore`, `vlm_depth_guide`, `task_filter_node`, `sampling_controller`, `perception_bridge`, `innate_logger`, `innate_uninavid`, `innate_training_node`. |
 | `harness down [<comp>]` | Reverse order. |
 | `harness restart <comp>` | Stop+start one component. |
+| `harness status` | Per-component table including all continuous services. |
 | `harness logs <comp> [--tail N]` | Tail per-component log from `state/logs/stack/`. |
 | `harness redis {up\|down\|status\|ping\|shell\|logs\|url}` | Manage the Redis container. |
 | `harness foxglove {up\|down\|status\|logs\|url}` | foxglove_bridge for live visualization. |
-| `harness claude-shim {up\|down\|status\|ping\|logs\|url}` | OpenAI-compatible facade over Claude CLI; used by OpenEvolve. |
+| `harness claude-shim {up\|down\|status\|ping\|logs\|url}` | OpenAI-compatible facade over Claude CLI; used by OpenEvolve and vlm_depth_guide. |
+
+### Continuous-planner tier
+
+`harness up continuous` brings up the long-running services that ARE the
+robot's planner. The BT (`harness start`) signals these via small bus
+messages — it never calls them as blocking skills.
+
+| Service | What it does |
+|---|---|
+| `goal_router` | Redis `ctl.goal.override` + `ctl.task.set` → ROS `/arm_goal` + `/task/prompt` + `/arm_goal_override_active` pulse. |
+| `task_supervisor` | Color-cycle state machine; emits `ctl.task.set`, `evt.task.progress`, `ctl.task.complete`. |
+| `base_explore` | Slew-rate-limited `/cmd_vel` nudges toward the closest detection. |
+| `vlm_depth_guide` | Detects EE-stall; asks claude-shim for Cartesian correction; emits `ctl.goal.override`. |
+| `task_filter_node` | YOLO Detection3DArray → `/arm_goal`, gated by `/task/prompt` + override-active hold. |
+| `sampling_controller` | MPPI rollouts toward `/arm_goal`. Search-mode defaults: 10s idle / 4s dwell (env-overridable: `HARNESS_ARM_SEARCH_*`). |
+| `perception_bridge` | Cloud-perception ↔ ROS (`innate-os/ros2_ws/src/cloud/perception_bridge`). |
+| `innate_logger` | Structured ROS event logger. |
+| `innate_uninavid` | Nav safety layer (`/cmd_vel` → `/cmd_vel_scaled`). |
+| `innate_training_node` | Training job management. |
 
 ## Behavior trees
 

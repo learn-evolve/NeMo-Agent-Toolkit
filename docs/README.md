@@ -27,7 +27,29 @@ User-facing manual. For internal design notes see `info/`.
 
 ## What this system is, in one paragraph
 
-A three-tier robot learning loop. **HIGH** (Claude Opus, on-demand) plans trials, writes postmortems, authors skills. **MID** (Claude Haiku, ~2 Hz) nudges parameters live during a trial via tool-use `PlanAmend` messages. **LOW** is deterministic Python — skills under `~/skills/` that publish `act.cmd` and read `obs.*` from a Redis bus. A **py_trees behavior tree** (JSON-authored, patchable by the LLMs) orchestrates everything: trial lifecycle, mid-corrector, postmortem, and an hourly **janitor** that pushes every trial dir (rosbag + HDF5 + JSONL sidecars + `index.json`) to HuggingFace and prunes local disk only after read-back confirms the push.
+A self-evolving robot learning loop built on three concurrent tiers.
+
+**Tier 1 — Continuous planner**: a set of long-running ROS2 + Python
+services (`task_filter_node`, `sampling_controller`, `base_explore`,
+`vlm_depth_guide`, `goal_router`, `task_supervisor`, plus the
+`innate-os/ros2_ws/src/cloud/*` nodes) that *are* the planner. They
+react forever to small bus messages and ROS topics.
+
+**Tier 2 — BT planner** (`bt-runner`, py_trees): emits `ctl.task.set` /
+`ctl.goal.override` / `ctl.trial.*` and observes the continuous planner
+via `bus_wait` on `ctl.task.complete` / `evt.task.progress` /
+`evt.stuck.detected`. **It never calls blocking pick/arm skills.**
+
+**Tier 3 — Skill-author cloud loop**: every `evt.attempt.failure` streak
+fires `high-skill-author` (Claude Opus, via the local claude-shim) which
+writes a new `~/skills/<name>/skill.py` or patches a subtree. Per-trial
+`high-postmortem` writes `summary.md` + `proposal.md` + `proposal.diff`,
+and `mid-corrector` (Haiku, ~2 Hz) proposes live `ctl.plan.amend` from
+the rolling obs/evt buffer.
+
+The `janitor` runs hourly and pushes finalized trial dirs (rosbag + HDF5
++ JSONL sidecars + `index.json`) to HuggingFace, pruning local disk only
+after read-back confirms the push.
 
 ## Conventions used in these docs
 

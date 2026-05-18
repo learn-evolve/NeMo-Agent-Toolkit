@@ -177,22 +177,42 @@ There is **no separate `act.chunk` channel** — chunks are detected by
 payload shape on `act.cmd`. (Prior versions of this doc listed
 `act.chunk`; that was always a fiction.)
 
-### Channels reserved for the rewrite (not produced by obs_bridge)
+### Continuous-planner channels (live; the primary BT↔planner interface)
 
-These are mentioned in the skill manifests but no on-disk producer/
-consumer currently exists. They will be wired by the corresponding
-agents/skills under `~/skills` and `~/agents` (per the new contract):
+Source of truth: `contracts/channels.yaml`. These are the channels the
+BT planner uses to **signal** the continuous services and to **observe**
+their state. The continuous services are documented in
+[`../architecture.md`](../architecture.md).
 
-- `ctl.trial.{start,go,stop,result}` — trial lifecycle, lives in
-  `~/agents/mid-skill-tester/`.
-- `ctl.plan.{amend,applied,rejected,current}` — `~/agents/high-planner` ↔ runner.
+| Channel | Dir | Producer | Consumer | Payload (JSON) |
+|---|---|---|---|---|
+| `ctl.task.set` | bus→bot | BT (`trial-loop`), `task_supervisor`, human | `goal_router` → ROS `/task/prompt` → `task_filter_node` | `{ts, color?, shape?, prompt?, crate_xyz?, meta?}` |
+| `ctl.goal.override` | bus→bot | `task_supervisor`, `vlm_depth_guide`, human | `goal_router` → ROS `/arm_goal` + `/arm_goal_override_active` pulse → `sampling_controller` | `{x, y, z, qx?,qy?,qz?,qw?, frame_id?, meta?}` |
+| `ctl.task.complete` | bot→bus | `task_supervisor` | `log-stream`, `mid-corrector:buffer`, BT `bus_wait` | `{ts, focus, next?, reason, elapsed_s}` |
+| `evt.task.progress` | bot→bus | `task_supervisor` (~0.3 Hz) | `log-stream`, `mid-corrector:buffer` | `{ts, focus, elapsed_s, arm_state_age_s?, detection_age_s?, idx, cycle, refocuses, completes}` |
+| `evt.stuck.detected` | bot→bus | `vlm_depth_guide` | `log-stream`, `mid-corrector:buffer` | `{ts, source, target?, ee_xyz?, stuck_for_s}` |
+| `evt.attempt.failure` | bus→bus | BT (`bt-runner`), continuous services | `log-stream`, `on-streak: high-skill-author` | `{trial_id, attempt, reason}` |
+
+The BT's idiom is **`bus_emit` → continuous service does work →
+`bus_wait`**, with `bus_wait`'s `match: {focus: <color>}` filter to
+discriminate between events for different active tasks. See
+[`../bt-authoring.md`](../bt-authoring.md) for the pattern.
+
+### Other live channels (lifecycle, logging)
+
+- `ctl.trial.{start,go,stop,result}` — trial lifecycle. Routed per
+  `routes.yaml` to `log-stream`, `bag-recorder`, `episode-close`,
+  `high-postmortem`, `if-no-plan: high-planner`.
+- `ctl.plan.{amend,applied,rejected,current}` — `mid-corrector` →
+  `low-executor` validation → applied/rejected; `on-streak: 3 rejects` →
+  `high-planner`.
 - `evt.log` / `evt.annotate` — `~/skills/log-stream/`.
-- `swarm.*` — multi-bot, not in scope for the immediate rewrite.
-- `ctl.interrupt.*` — safety envelope, not yet re-spec'd.
+- `evt.interrupt.{fired,progressed,resolved}` — safety envelope.
+- `swarm.*` — multi-bot, optional.
 
-Until the corresponding skill/agent ships, these channels are unused.
-There is no bus abstraction layer anymore — every skill that reads
-Redis does so directly with `redis.Redis.from_url(HARNESS_REDIS_URL)`.
+Every skill/service that reads Redis does so directly with
+`redis.Redis.from_url(HARNESS_REDIS_URL)`. There is no bus abstraction
+layer.
 
 ---
 
@@ -224,19 +244,39 @@ From `innate-docs/software/advanced/ros2-reference.md` and verified against
 State is mirrored to `state/stack.json`.
 
 ```
-redis (required)   ──► obs_bridge (ROS, optional)   ──► agents (optional)
+redis (required) ──► obs_bridge (ROS, optional) ──► continuous (planner) ──► agents (optional)
 ```
 
 | Component     | Backed by                                | Up command          | Brings what online |
 | ------------- | ----------------------------------------- | ------------------- | ------------------ |
-| `redis`       | `docker-compose.redis.yml` in innate-os  | `harness redis up`  | RedisBus + obs_bridge transport |
-| `obs_bridge`  | `ros2 launch obs_bridge obs_bridge.launch.py` | `harness up obs_bridge` | ROS↔Redis translator. Requires `source /opt/ros/humble/setup.bash` + the innate-os overlay before invocation. |
-| agents        | Python scripts in `~/innate-os/agents/`  | `harness agents start <name>` | The innate-side agents (`harness_agent`, `role_agent`, `watcher_agent`, …) |
-| **foxglove**  | `ros-humble-foxglove-bridge` (installed) | `harness foxglove up` | WebSocket bridge on `:8765` for live visualization at app.foxglove.dev |
+| `redis`       | natively installed `redis-server` (or docker `harness-redis`)  | `harness redis up`  | The bus |
+| `obs_bridge`  | `ros2 launch obs_bridge obs_bridge.launch.py` | `harness up obs_bridge` | ROS↔Redis translator. Requires `source /opt/ros/humble/setup.bash` + the innate-os overlay. |
+| **`continuous`** (tier 1) | 10 long-running services (see below) | `harness up continuous` | The **real planner** — these are the services the BT signals. |
+| agents        | Python scripts in `~/innate-os/agents/`  | `harness agents start <name>` | The innate-side agents (`harness_agent`, `role_agent`, …) |
+| `foxglove`    | `ros-humble-foxglove-bridge` | `harness foxglove up` | WebSocket bridge on `:8765` for live visualization |
+| `claude-shim` | `bin/claude-shim` python service | `harness claude-shim up` | OpenAI-compatible facade over Claude CLI; consumed by `vlm_depth_guide` + OpenEvolve. |
 
-Currently `state/stack.json` reports `redis`, `obs_bridge`, and all
-agents as `down` / `skipped`. Nothing is brought up at install time —
-you must explicitly `harness up`.
+### 6.1 The continuous-planner tier
+
+`harness up continuous` brings the following services up in order. Each
+gets a per-service pidfile in `state/agents/continuous/<name>.pid` and a
+per-service log in `state/logs/stack/continuous-<name>.log`. ROS-based
+services skip cleanly when `ros2` isn't on PATH.
+
+| Service | Launch | Owns |
+|---|---|---|
+| `goal_router` | `python3 ~/skills/goal_router/skill.py` | redis `ctl.{goal.override, task.set}` → ROS `/arm_goal`, `/task/prompt`, `/arm_goal_override_active` |
+| `task_supervisor` | `python3 ~/skills/task_supervisor/skill.py` | color-cycle state machine; emits `ctl.task.set`, `evt.task.progress`, `ctl.task.complete` |
+| `base_explore` | `python3 ~/skills/base_explore/skill.py` | slew-limited `/cmd_vel` toward detections |
+| `vlm_depth_guide` | `python3 ~/skills/vlm_depth_guide/skill.py` | EE-stall detector + claude-shim correction → `ctl.goal.override` |
+| `task_filter_node` | `ros2 run maurice_perception task_filter_node …` | YOLO Detection3DArray → `/arm_goal`, gated by `/task/prompt` + override-active hold |
+| `sampling_controller` | `ros2 run maurice_arm_planner sampling_controller …` | MPPI rollouts toward `/arm_goal`. Search idle/dwell env-overridable. |
+| `perception_bridge` | `ros2 launch perception_bridge perception_bridge.launch.py` | cloud-perception ↔ ROS |
+| `innate_logger` | `ros2 launch innate_logger logger.launch.py` | structured ROS event log |
+| `innate_uninavid` | `ros2 launch innate_uninavid uninavid.launch.py` | nav safety (`/cmd_vel` → `/cmd_vel_scaled`) |
+| `innate_training_node` | `ros2 run innate_training_node training_node` | training job management |
+
+Skip the whole tier with `harness up --no-continuous`.
 
 ---
 

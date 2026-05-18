@@ -36,8 +36,10 @@
         { "$ref": "#/$defs/LeafAlwaysFailure" },
         { "$ref": "#/$defs/LeafWait" },
         { "$ref": "#/$defs/LeafFakeMotion" },
+        { "$ref": "#/$defs/LeafServiceCheck" },
         { "$ref": "#/$defs/LeafSkill" },
         { "$ref": "#/$defs/LeafBusEmit" },
+        { "$ref": "#/$defs/LeafBusWait" },
         { "$ref": "#/$defs/LeafLLMDecision" },
         { "$ref": "#/$defs/LeafSubtree" },
         { "$ref": "#/$defs/LeafWaitSeconds" },
@@ -173,6 +175,18 @@
       },
       "description": "Test leaf for stuck-recovery patterns. Counts how many times its `__init__` was called across the run; returns FAILURE until that count >= succeed_at_attempt. Useful inside Retry."
     },
+    "LeafServiceCheck": {
+      "type": "object",
+      "required": ["type", "service"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "service_check" },
+        "name": { "type": "string" },
+        "service": { "type": "string", "description": "Harness-supervised service name, usually a CONTINUOUS_SERVICES entry such as low-ingest, maurice_bringup, or goal_router." },
+        "pid_file": { "type": "string", "description": "Optional explicit pidfile. When omitted, the runner checks state/agents/continuous/<service>.pid and state/agents/<service>.pid." }
+      },
+      "description": "Health-check a service that must already be supervised by harness up. This leaf never starts or stops processes; it returns SUCCESS if the pidfile points to a live process and FAILURE otherwise."
+    },
     "LeafSkill": {
       "type": "object",
       "required": ["type", "skill"],
@@ -182,9 +196,9 @@
         "name": { "type": "string" },
         "skill": { "type": "string", "description": "Skill name under ~/skills/<skill>/skill.py" },
         "args": { "type": "array", "items": { "type": "string" } },
-        "timeout_s": { "type": "number", "minimum": 0.1, "default": 30.0, "description": "Wall-clock cap for the subprocess. 30s default suits deterministic skills (observe, reset, motion primitives). LLM-driven skills (bt-author calling Opus, high-postmortem, high-skill-author) and OpenEvolve runs (oe-skills) take up to ~30 min — set timeout_s to 1800 for those. Never leave the default if the leaf can plausibly call slow-Opus or openevolve-run.py." }
+        "timeout_s": { "type": "number", "minimum": 0.1, "maximum": 600.0, "default": 30.0, "description": "Wall-clock cap for the subprocess. Long-lived services belong in harness up continuous services, not in trees. Use service_check to assert a supervised service is alive." }
       },
-      "description": "Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise. Set timeout_s=1800 for LLM-driven leaves (Opus reasoning, OpenEvolve iterations)."
+      "description": "Spawn ~/skills/<skill>/skill.py as a short-lived subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise. Do not use skill leaves for daemons or ROS infrastructure; put those under harness up and reference them with service_check."
     },
     "LeafBusEmit": {
       "type": "object",
@@ -197,6 +211,19 @@
         "payload": { "type": "object" }
       },
       "description": "Publish a JSON payload to a Redis channel. SUCCESS if published (or logged when Redis is down). Never returns FAILURE/RUNNING."
+    },
+    "LeafBusWait": {
+      "type": "object",
+      "required": ["type", "channel"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "bus_wait" },
+        "name": { "type": "string" },
+        "channel": { "type": "string", "description": "Redis pubsub channel to subscribe to (e.g. ctl.task.complete)." },
+        "timeout_ticks": { "type": "integer", "minimum": 1, "default": 600, "description": "Max ticks to wait before FAILURE. At 10Hz tick rate, 600 ticks ≈ 60s." },
+        "match": { "type": "object", "description": "Optional key/value equality filter against the parsed JSON payload. Without `match`, any payload on the channel SUCCEEDS." }
+      },
+      "description": "Block until a matching message arrives on a Redis pubsub channel. This is the BT planner's way to OBSERVE the continuous planner (task_supervisor, task_filter, vlm_depth_guide, etc.) without calling blocking arm/perception skills. The BT emits ctl.task.set / ctl.goal.override, then bus_waits on ctl.task.complete / evt.task.progress / evt.stuck.detected."
     },
     "LeafLLMDecision": {
       "type": "object",

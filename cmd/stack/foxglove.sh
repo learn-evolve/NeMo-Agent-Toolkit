@@ -38,15 +38,15 @@ cmd_up() {
     err "ros2 not on PATH — source /opt/ros/humble/setup.bash first"
     return 1
   fi
-  if ! ros2 pkg list 2>/dev/null | grep -q '^foxglove_bridge$'; then
+  if ! ros2 pkg prefix foxglove_bridge >/dev/null 2>&1; then
     err "foxglove_bridge package not found; install with:"
     err "  sudo apt install ros-humble-foxglove-bridge"
     return 1
   fi
   info "foxglove: starting on port $PORT (log: $LOGFILE)"
-  nohup ros2 launch foxglove_bridge foxglove_bridge_launch.xml \
+  ( setsid ros2 launch foxglove_bridge foxglove_bridge_launch.xml \
         port:="$PORT" \
-        >>"$LOGFILE" 2>&1 < /dev/null & echo $! > "$PIDFILE"
+        >>"$LOGFILE" 2>&1 < /dev/null & echo $! > "$PIDFILE" )
   sleep 1
   if _running; then
     local ip; ip=$(_robot_ip)

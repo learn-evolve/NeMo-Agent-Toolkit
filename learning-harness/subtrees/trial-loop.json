@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "tree_id": "subtree/trial-loop/v2-continuous",
-  "description": "Trial loop for the continuous-services architecture. No blocking pick/arm skills — the continuous services (sampling_controller, task_filter, base_explore, task_supervisor, vlm_depth_guide) do all the work. Each iteration just publishes ctl.task.set + ctl.trial.start, waits a fixed window, then ctl.trial.stop + episode-close so trial data gets written.",
+  "tree_id": "subtree/trial-loop/v4-event-driven",
+  "description": "Trial loop for the continuous-planner architecture. Each iteration opens a pick_and_place_loop trial, runs one full pick-and-place cycle across all colors, then closes the trial. The pick-and-place subtree signals the continuous services and waits on ctl.task.complete events; it does not call blocking arm/perception motion leaves. Wrapped in retry(n=3): three trials per run before the outer parallel can terminate.",
   "root": {
     "type": "retry",
     "name": "trial-loop-retry",
@@ -10,17 +10,23 @@
       "type": "sequence",
       "name": "trial-iter",
       "children": [
-        {"type": "bus_emit", "name": "set-task", "channel": "ctl.task.set",
-         "payload": {"color": "yellow", "crate_xyz": [0.20, -0.25, 0.20], "ts": 0}},
         {"type": "bus_emit", "name": "trial-start", "channel": "ctl.trial.start",
-         "payload": {"source": "trial-loop", "tree": "trial-loop/v2-continuous", "ts": 0}},
+         "payload": {"exp_id": "bt-default",
+                     "skill": "pick_and_place_loop",
+                     "skill_version": "subtree/pick_and_place_loop/v1",
+                     "conditions": {"source": "trial-loop",
+                                    "tree": "trial-loop/v4-event-driven"},
+                     "timeout_s": 720}},
         {"type": "bus_emit", "name": "trial-go", "channel": "ctl.trial.go",
-         "payload": {"source": "trial-loop", "ts": 0}},
-        {"type": "wait", "name": "let-services-run", "ticks": 600},
+         "payload": {"source": "trial-loop"}},
+        {"type": "subtree", "name": "pick-and-place", "path": "pick_and_place_loop.json"},
         {"type": "bus_emit", "name": "trial-stop", "channel": "ctl.trial.stop",
-         "payload": {"source": "trial-loop", "result": "data", "ts": 0}},
+         "payload": {"source": "trial-loop",
+                     "outcome": "success",
+                     "reason": "pick_and_place_loop_finished"}},
         {"type": "bus_emit", "name": "episode-close-req", "channel": "evt.log",
-         "payload": {"tier": "low", "agent": "trial-loop", "event": "trial.iter.end", "data": {"result": "ok"}, "ts": 0}}
+         "payload": {"tier": "low", "agent": "trial-loop", "event": "trial.iter.end",
+                     "data": {"result": "ok"}}}
       ]
     }
   }

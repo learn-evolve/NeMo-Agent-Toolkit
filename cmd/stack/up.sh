@@ -2,13 +2,13 @@
 # up.sh — `harness up|down|status|restart|logs|agents` production launcher.
 # Brings the local stack up in dependency order:
 #
-#   Redis container -> obs_bridge ROS node -> innate-os agents
+#   Redis container -> foxglove -> continuous services -> innate-os agents
 #
 # Hard rules:
 #   - Pure bash; no new python deps.
 #   - Idempotent (up-when-up is a no-op).
 #   - `harness up` exits 0 even if optional components fail (e.g. ros2 not sourced).
-#     Required components: redis. Optional: obs_bridge, agents.
+#     Required components: redis. Optional: foxglove, continuous services, agents.
 set -euo pipefail
 # shellcheck source=../../shlib/common.sh
 . "$(dirname "$0")/../../shlib/common.sh"
@@ -26,6 +26,48 @@ INNATE_AGENTS=(harness_agent role_agent)
 # Optional agents (not auto-started by `harness up`, but addressable via `harness agents`).
 OPTIONAL_AGENTS=(watcher_agent voice_agent feedback_daemon frame_cal)
 ALL_AGENTS=("${INNATE_AGENTS[@]}" "${OPTIONAL_AGENTS[@]}")
+
+# Continuous-planner services. These are the LONG-RUNNING perception/control
+# nodes the BT planner *signals* (via ctl.task.set, ctl.goal.override) rather
+# than calling as blocking skills. Bringing them up in this order ensures
+# goal_router (the bus↔/arm_goal+/task/prompt bridge) is alive before the
+# others publish overrides.
+#
+# Each entry: "<name>:<launch-cmd>". Spaces in the cmd are OK.
+CONTINUOUS_SERVICES=(
+  # ── sysmon — runs FIRST so it can resurrect anything else that dies ──
+  "sysmon:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/sysmon/skill.py"
+  # low-ingest owns Redis fan-out. It is a supervised service, not a BT leaf,
+  # so tree termination cannot accidentally kill the bus router.
+  "low-ingest:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/low-ingest/skill.py start"
+  # ── innate suite — robot drivers + perception + arm planner ──────────
+  # One launch covers cameras, arm_core, seg_localize_track, task_filter,
+  # sampling_controller, and obs_bridge — see maurice_bringup.launch.py.
+  # Override at boot by passing launch args, e.g.
+  #   ros2 launch maurice_bringup maurice_bringup.launch.py \
+  #     task_prompt:='find a red cup' with_yolo:=true
+  "maurice_bringup:ros2 launch maurice_bringup maurice_bringup.launch.py"
+  # ── harness continuous-planner tier ──────────────────────────────────
+  # These are PYTHON skills (not ROS nodes). They subscribe to the Redis
+  # bus and publish ctl.goal.override / ctl.task.* / etc — they never
+  # spawn or own the long-running ROS infrastructure above.
+  "goal_router:python3 $HOME/skills/goal_router/skill.py"
+  "task_supervisor:python3 $HOME/skills/task_supervisor/skill.py"
+  "base_explore:python3 $HOME/skills/base_explore/skill.py"
+  "vlm_depth_guide:python3 $HOME/skills/vlm_depth_guide/skill.py"
+  # narrator — speaks bus events on /brain/tts. HARNESS_NARRATOR_QUIET=1
+  # silences audio without changing the rest of the pipeline. Default is
+  # AUDIO ON; the harness `--quiet` flag exports HARNESS_NARRATOR_QUIET=1.
+  "narrator:python3 $HOME/skills/narrator/skill.py"
+  # Cloud-side ROS nodes (perception_bridge, innate_logger, innate_uninavid,
+  # innate_training_node, brain_client) are now part of maurice_bringup.launch.py
+  # under with_cloud:=true (default). To run without the cloud bridges:
+  #   ros2 launch maurice_bringup maurice_bringup.launch.py with_cloud:=false
+  # bt-runner — top-level orchestrator. Loads root.json (which references
+  # trial-loop → pick_and_place_loop) and ticks it forever. This is the
+  # "high-level task" of putting away all the blocks.
+  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+)
 
 ensure_dir "$AGENTS_STATE" >/dev/null 2>&1 || mkdir -p "$AGENTS_STATE"
 ensure_dir "$LOGS_DIR" >/dev/null 2>&1 || mkdir -p "$LOGS_DIR"
@@ -129,6 +171,133 @@ _obs_bridge_down() {
   _stack_set obs_bridge down
 }
 
+# foxglove: optional, but enabled by default for remote operator visibility.
+# The dedicated script owns the launch details and user-facing URL output.
+_foxglove_up() {
+  bash "$LIB_DIR/foxglove.sh" up || return 1
+  local pf="$AGENTS_STATE/foxglove.pid"
+  _stack_set foxglove up "pid=$(cat "$pf" 2>/dev/null)"
+}
+
+_foxglove_down() {
+  bash "$LIB_DIR/foxglove.sh" down || true
+  _stack_set foxglove down
+}
+
+_foxglove_is_running() {
+  local pf="$AGENTS_STATE/foxglove.pid"
+  [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
+}
+
+# ---- continuous-planner services ------------------------------------------
+#
+# Each service is launched detached with output teed to a per-service log file.
+# Pidfiles live under $AGENTS_STATE/continuous/<name>.pid. ROS-based services
+# are skipped cleanly when `ros2` isn't on PATH (matches obs_bridge behavior).
+
+_continuous_state_dir() { echo "$AGENTS_STATE/continuous"; }
+_continuous_pidfile()   { echo "$(_continuous_state_dir)/$1.pid"; }
+_continuous_logfile()   { echo "$LOGS_DIR/continuous-$1.log"; }
+
+_continuous_is_running() {
+  local name="$1"
+  local pf; pf=$(_continuous_pidfile "$name")
+  [ -f "$pf" ] || return 1
+  kill -0 "$(cat "$pf")" 2>/dev/null
+}
+
+_continuous_cmd_for() {
+  local target="$1"
+  local entry
+  for entry in "${CONTINUOUS_SERVICES[@]}"; do
+    local n="${entry%%:*}"
+    if [ "$n" = "$target" ]; then
+      printf '%s' "${entry#*:}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+_continuous_names() {
+  local entry
+  for entry in "${CONTINUOUS_SERVICES[@]}"; do
+    printf '%s\n' "${entry%%:*}"
+  done
+}
+
+_continuous_start() {
+  local name="$1"
+  if _continuous_is_running "$name"; then
+    ok "continuous $name: already running (pid=$(cat "$(_continuous_pidfile "$name")"))"
+    return 0
+  fi
+  local cmd
+  if ! cmd=$(_continuous_cmd_for "$name"); then
+    warn "continuous $name: unknown service"; return 1
+  fi
+  # ROS-launched services need ros2 on PATH.
+  if [[ "$cmd" == ros2\ * ]] && ! have ros2; then
+    warn "continuous $name: ros2 not on PATH — skipping (source your ROS 2 setup.bash first)"
+    _stack_set "continuous.$name" skipped "ros2 not sourced"
+    return 0
+  fi
+  ensure_dir "$(_continuous_state_dir)" >/dev/null 2>&1 || mkdir -p "$(_continuous_state_dir)"
+  local pf; pf=$(_continuous_pidfile "$name")
+  local lf; lf=$(_continuous_logfile "$name")
+  info "continuous $name: starting"
+  # nohup + setsid keeps the child alive after we return.
+  ( setsid bash -c "$cmd" >>"$lf" 2>&1 < /dev/null & echo $! > "$pf" )
+  sleep 0.4
+  if _continuous_is_running "$name"; then
+    _stack_set "continuous.$name" up "pid=$(cat "$pf")"
+    ok "continuous $name: up (pid=$(cat "$pf"))"
+    return 0
+  else
+    _stack_set "continuous.$name" failed
+    err "continuous $name: failed to start — see $lf"
+    rm -f "$pf"
+    return 1
+  fi
+}
+
+_continuous_stop() {
+  local name="$1"
+  local pf; pf=$(_continuous_pidfile "$name")
+  if [ ! -f "$pf" ]; then
+    warn "continuous $name: not running (no pidfile)"
+    _stack_set "continuous.$name" down
+    return 0
+  fi
+  local pid; pid=$(cat "$pf")
+  info "continuous $name: stopping (pid=$pid)"
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    sleep 1
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pf"
+  _stack_set "continuous.$name" down
+  ok "continuous $name: stopped"
+}
+
+_continuous_up() {
+  local rc=0 name
+  while IFS= read -r name; do
+    _continuous_start "$name" || rc=1
+  done < <(_continuous_names)
+  return $rc
+}
+
+_continuous_down() {
+  local name
+  while IFS= read -r name; do
+    if _continuous_is_running "$name"; then
+      _continuous_stop "$name"
+    fi
+  done < <(_continuous_names)
+}
+
 # ---- innate-os agents -----------------------------------------------------
 
 _agent_pidfile() { echo "$AGENTS_STATE/$1.pid"; }
@@ -210,15 +379,22 @@ _agents_down() {
 
 cmd_up_usage() {
   cat >&2 <<'EOF'
-harness up [--no-ros] [--no-agents] [<component>]
+harness up [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<component>]
 
   Bring up the local stack in dependency order:
-    redis (required) -> obs_bridge (ROS, optional) -> agents (optional)
+    redis (required) -> foxglove (ROS, optional) -> continuous (planner, opt)
+      -> agents (optional)
 
   Options:
-    --no-ros        skip obs_bridge (do not invoke `ros2 launch`)
+    --no-ros        skip foxglove AND ros-based continuous services
+    --no-foxglove   skip foxglove_bridge remote visualization
     --no-agents     skip innate-os agents (harness_agent, role_agent)
-    <component>     bring up only one: redis | obs_bridge | agents | <agent_name>
+    --no-continuous skip the continuous-planner services
+    <component>     bring up only one of:
+                      redis | obs_bridge | foxglove | continuous | agents | <name>
+                    where <name> is an agent name OR a continuous service
+                    (goal_router, task_supervisor, base_explore,
+                    vlm_depth_guide, maurice_bringup, bt-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
   (redis) are checked; their failure is reported but does not abort up for the
@@ -227,12 +403,14 @@ EOF
 }
 
 cmd_up() {
-  local no_ros=0 no_agents=0 only=""
+  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 only=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --no-ros)    no_ros=1; shift ;;
-      --no-agents) no_agents=1; shift ;;
-      -h|--help)   cmd_up_usage; return 0 ;;
+      --no-ros)        no_ros=1; shift ;;
+      --no-foxglove)   no_foxglove=1; shift ;;
+      --no-agents)     no_agents=1; shift ;;
+      --no-continuous) no_continuous=1; shift ;;
+      -h|--help)       cmd_up_usage; return 0 ;;
       --) shift; break ;;
       -*) err "unknown flag: $1"; cmd_up_usage; return 2 ;;
       *)  only="$1"; shift ;;
@@ -243,9 +421,16 @@ cmd_up() {
     case "$only" in
       redis)      _redis_up      || true; return 0 ;;
       obs_bridge) _obs_bridge_up || true; return 0 ;;
+      foxglove)   _foxglove_up   || true; return 0 ;;
+      continuous) _continuous_up || true; return 0 ;;
       agents)     _agents_up     || true; return 0 ;;
       *)
-        # Maybe it's an individual agent name.
+        # First: is it a continuous service?
+        if _continuous_cmd_for "$only" >/dev/null 2>&1; then
+          _continuous_start "$only" || true
+          return 0
+        fi
+        # Then: an innate-os agent?
         if [ -f "$INNATE_OS_DIR/agents/${only}.py" ]; then
           _agent_start "$only" || true
           return 0
@@ -257,11 +442,35 @@ cmd_up() {
 
   info "harness up: bringing stack up in dependency order"
   _redis_up  || warn "redis up failed — continuing"
+  # obs_bridge is now launched by maurice_bringup.launch.py (continuous
+  # service "maurice_bringup") so the dedicated _obs_bridge_up call would
+  # double-launch the node. The helper is kept so `harness up obs_bridge`
+  # can still bring it up standalone (e.g. when running with
+  # `maurice_bringup with_obs_bridge:=false`).
   if [ "$no_ros" = 0 ]; then
-    _obs_bridge_up || warn "obs_bridge up failed — continuing"
+    _stack_set obs_bridge managed_by_maurice_bringup
   else
     info "obs_bridge: skipped (--no-ros)"
     _stack_set obs_bridge skipped "--no-ros"
+  fi
+  if [ "$no_ros" = 0 ] && [ "$no_foxglove" = 0 ]; then
+    _foxglove_up || warn "foxglove up failed — continuing"
+  else
+    if [ "$no_ros" = 1 ]; then
+      info "foxglove: skipped (--no-ros)"
+      _stack_set foxglove skipped "--no-ros"
+    else
+      info "foxglove: skipped (--no-foxglove)"
+      _stack_set foxglove skipped "--no-foxglove"
+    fi
+  fi
+  if [ "$no_continuous" = 0 ]; then
+    _continuous_up || warn "one or more continuous services failed — continuing"
+  else
+    info "continuous: skipped (--no-continuous)"
+    while IFS= read -r n; do
+      _stack_set "continuous.$n" skipped "--no-continuous"
+    done < <(_continuous_names)
   fi
   if [ "$no_agents" = 0 ]; then
     _agents_up || warn "one or more agents failed — continuing"
@@ -281,7 +490,8 @@ cmd_down_usage() {
   cat >&2 <<'EOF'
 harness down [<component>]
 
-  Stop the stack in reverse dependency order (agents -> obs_bridge -> redis).
+  Stop the stack in reverse dependency order
+  (agents -> continuous -> foxglove -> obs_bridge -> redis).
   Or pass one component name to stop only that.
 EOF
 }
@@ -293,8 +503,14 @@ cmd_down() {
       -h|--help) cmd_down_usage; return 0 ;;
       redis)      _redis_down;      return 0 ;;
       obs_bridge) _obs_bridge_down; return 0 ;;
+      foxglove)   _foxglove_down;   return 0 ;;
+      continuous) _continuous_down; return 0 ;;
       agents)     _agents_down;     return 0 ;;
       *)
+        if _continuous_cmd_for "$only" >/dev/null 2>&1; then
+          _continuous_stop "$only"
+          return 0
+        fi
         if [ -f "$INNATE_OS_DIR/agents/${only}.py" ]; then
           _agent_stop "$only"
           return 0
@@ -305,6 +521,8 @@ cmd_down() {
   fi
   info "harness down: reversing stack"
   _agents_down
+  _continuous_down
+  _foxglove_down
   _obs_bridge_down
   _redis_down
   ok "harness down: complete"
@@ -331,10 +549,26 @@ _component_state() {
         echo -e "not running\t-"
       fi
       ;;
+    foxglove)
+      local pf="$AGENTS_STATE/foxglove.pid"
+      if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
+        echo -e "up\t$(cat "$pf")"
+      else
+        echo -e "not running\t-"
+      fi
+      ;;
     agent.*)
       local name="${comp#agent.}"
       if _agent_is_running "$name"; then
         echo -e "up\t$(cat "$(_agent_pidfile "$name")")"
+      else
+        echo -e "not running\t-"
+      fi
+      ;;
+    continuous.*)
+      local name="${comp#continuous.}"
+      if _continuous_is_running "$name"; then
+        echo -e "up\t$(cat "$(_continuous_pidfile "$name")")"
       else
         echo -e "not running\t-"
       fi
@@ -346,9 +580,10 @@ _component_state() {
 }
 
 cmd_status() {
-  printf '%-22s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
-  printf '%-22s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
-  local rows=(redis obs_bridge)
+  printf '%-30s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
+  printf '%-30s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
+  local rows=(redis obs_bridge foxglove)
+  while IFS= read -r n; do rows+=("continuous.$n"); done < <(_continuous_names)
   for a in "${INNATE_AGENTS[@]}"; do rows+=("agent.$a"); done
   local row state_pid state pid since
   for row in "${rows[@]}"; do
@@ -357,7 +592,7 @@ cmd_status() {
     pid=${state_pid##*$'\t'}
     since=$(_stack_get "$row" since)
     [ -z "$since" ] && since="-"
-    printf '%-22s %-12s %-18s %s\n' "$row" "$state" "$pid" "$since"
+    printf '%-30s %-12s %-18s %s\n' "$row" "$state" "$pid" "$since"
   done
 }
 
@@ -386,6 +621,7 @@ cmd_logs() {
   case "$comp" in
     redis)      have docker && docker logs --tail "$tail_n" harness-redis ;;
     obs_bridge) tail -n "$tail_n" "$LOGS_DIR/obs_bridge.log" 2>/dev/null || warn "no log yet" ;;
+    foxglove)   bash "$LIB_DIR/foxglove.sh" logs "$tail_n" ;;
     *)
       if [ -f "$LOGS_DIR/${comp}.log" ]; then
         tail -n "$tail_n" "$LOGS_DIR/${comp}.log"
@@ -467,14 +703,15 @@ harness up | down | status | restart | logs | agents
 
 Production launcher for the local stack (Stage C C.7 runtime).
 
-  up      [--no-ros] [--no-agents] [<component>]  bring stack up
+  up      [--no-ros] [--no-foxglove] [--no-agents] [<component>]  bring stack up
   down    [<component>]                           stop one or all
   status                                          per-component table
   restart <component>                             stop+start one
   logs    <component> [--tail N]                  view logs
   agents  <list|start|stop|status>                wrap individual agents
 
-Components: redis, obs_bridge, agents (or any innate-os agent name).
+Components: redis, obs_bridge, foxglove, continuous, agents
+            (or any continuous service / innate-os agent name).
 EOF
 }
 

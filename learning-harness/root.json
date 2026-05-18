@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "tree_id": "learning-harness/root/v1",
+  "description": "The BT to rule them all. Top-level orchestrator: brings up the 3-tier ingest daemon (low-ingest) in parallel with a looping trial-loop subtree, with a 1-shot ground-state observation before the loop opens. Designed to be the default tree loaded by `harness start`. Composes other trees via the `subtree` leaf — keep this file thin; put real behavior in subtrees/.",
+  "root": {
+    "type": "sequence",
+    "name": "root",
+    "children": [
+      {
+        "type": "bus_emit",
+        "name": "evt.root.start",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "root.start",
+          "data": {"tree": "learning-harness/root/v1"}
+        }
+      },
+      {
+        "type": "subtree",
+        "name": "ground-state",
+        "path": "subtrees/observe-once.json"
+      },
+      {
+        "type": "parallel",
+        "name": "orchestrate-and-loop",
+        "policy": "success_on_one",
+        "children": [
+          {
+            "type": "skill",
+            "name": "ingest-daemon",
+            "skill": "low-ingest",
+            "args": ["start"],
+            "timeout_s": 86400.0
+          },
+          {
+            "type": "subtree",
+            "name": "trial-loop",
+            "path": "subtrees/trial-loop.json"
+          },
+          {
+            "type": "subtree",
+            "name": "janitor",
+            "path": "subtrees/janitor.json"
+          },
+          {
+            "type": "subtree",
+            "name": "harvest",
+            "path": "subtrees/harvest.json"
+          }
+        ]
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.root.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "root.done",
+          "data": {"tree": "learning-harness/root/v1"}
+        }
+      }
+    ]
+  }
+}

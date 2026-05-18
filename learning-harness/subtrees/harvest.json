@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "tree_id": "subtree/harvest/v1",
+  "description": "Every 15 min: data-harvester extracts YOLO crops + grasp samples from finalized .hf_verified trial dirs (before the janitor prunes them); vlm-labeler drains the YOLO queue through Claude Haiku 4.5 vision and promotes labeled samples into the YOLO training format. Both skills are idempotent so missing a tick is fine. Wrapped in a long-running retry — the loop ticks forever alongside ingest-daemon, trial-loop, and janitor.",
+  "root": {
+    "type": "retry",
+    "name": "harvest-retry",
+    "n": 1000000,
+    "child": {
+      "type": "sequence",
+      "name": "harvest-cycle",
+      "children": [
+        {
+          "type": "wait_seconds",
+          "name": "quarter-hour-gate",
+          "seconds": 900.0
+        },
+        {
+          "type": "bus_emit",
+          "name": "evt.harvest.cycle.start",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "harvest.cycle.start",
+            "data": {"subtree": "harvest/v1"}
+          }
+        },
+        {
+          "type": "skill",
+          "name": "data-harvester-local",
+          "skill": "data-harvester",
+          "args": ["local"],
+          "timeout_s": 300.0
+        },
+        {
+          "type": "skill",
+          "name": "vlm-label-queue",
+          "skill": "vlm-labeler",
+          "args": ["label"],
+          "timeout_s": 600.0
+        },
+        {
+          "type": "bus_emit",
+          "name": "evt.harvest.cycle.done",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "harvest.cycle.done",
+            "data": {"subtree": "harvest/v1"}
+          }
+        }
+      ]
+    }
+  }
+}

@@ -38,7 +38,10 @@
         { "$ref": "#/$defs/LeafFakeMotion" },
         { "$ref": "#/$defs/LeafSkill" },
         { "$ref": "#/$defs/LeafBusEmit" },
-        { "$ref": "#/$defs/LeafLLMDecision" }
+        { "$ref": "#/$defs/LeafLLMDecision" },
+        { "$ref": "#/$defs/LeafSubtree" },
+        { "$ref": "#/$defs/LeafWaitSeconds" },
+        { "$ref": "#/$defs/LeafPushAndPrune" }
       ]
     },
 
@@ -179,9 +182,9 @@
         "name": { "type": "string" },
         "skill": { "type": "string", "description": "Skill name under ~/skills/<skill>/skill.py" },
         "args": { "type": "array", "items": { "type": "string" } },
-        "timeout_s": { "type": "number", "minimum": 0.1, "default": 30.0 }
+        "timeout_s": { "type": "number", "minimum": 0.1, "default": 30.0, "description": "Wall-clock cap for the subprocess. 30s default suits deterministic skills (observe, reset, motion primitives). LLM-driven skills (bt-author calling Opus, high-postmortem, high-skill-author) and OpenEvolve runs (oe-skills) take up to ~30 min — set timeout_s to 1800 for those. Never leave the default if the leaf can plausibly call slow-Opus or openevolve-run.py." }
       },
-      "description": "Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise."
+      "description": "Spawn ~/skills/<skill>/skill.py as a subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise. Set timeout_s=1800 for LLM-driven leaves (Opus reasoning, OpenEvolve iterations)."
     },
     "LeafBusEmit": {
       "type": "object",
@@ -208,6 +211,51 @@
         "cache_key": { "type": "string", "description": "Optional dedup key; the runner reuses a cached decision per (tree_id, cache_key) within one trial." }
       },
       "description": "Event-driven LLM leaf. The runner publishes a request and returns RUNNING until the response lands; resolves to SUCCESS with the parsed object, or FAILURE on schema-validation error."
+    },
+    "LeafSubtree": {
+      "type": "object",
+      "required": ["type", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "subtree" },
+        "name": { "type": "string" },
+        "path": {
+          "type": "string",
+          "description": "Path to another JSON tree file. Resolved relative to the parent tree file's directory. The referenced file must itself be a full {version, root} tree (re-validated). Cycles are detected at compile time."
+        }
+      },
+      "description": "Inline the root of another tree file at this position. Compiler expands and re-validates before ticking. Use for composition: keep root.json tight by extracting reusable subtrees (observe-once, recover-and-retry, push-trial)."
+    },
+    "LeafWaitSeconds": {
+      "type": "object",
+      "required": ["type", "seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "type":    { "const": "wait_seconds" },
+        "name":    { "type": "string" },
+        "seconds": { "type": "number", "minimum": 0.0 }
+      },
+      "description": "Wall-clock gate. Returns RUNNING until N seconds have elapsed since initialise(), then SUCCESS. Independent of tick rate. Use in a periodic-loop subtree: sequence{ wait_seconds(3600) -> push_and_prune }."
+    },
+    "LeafPushAndPrune": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type":           { "const": "push_and_prune" },
+        "name":           { "type": "string" },
+        "min_age_s":      { "type": "number", "minimum": 0.0, "default": 3600,
+                            "description": "Only consider trials whose closed_ts is at least this old." },
+        "max_per_tick":   { "type": "integer", "minimum": 1, "default": 8,
+                            "description": "Cap on trials processed per tick to bound latency." },
+        "require_confirm":{ "type": "boolean", "default": true,
+                            "description": "If true, only prune after .hf_verified (push confirmed by read-back). Mandatory in production." },
+        "dry_run":        { "type": "boolean", "default": false,
+                            "description": "Skip HF push and delete steps; just write index + log what would happen." },
+        "delete_h5_on_failure": { "type": "boolean", "default": true,
+                            "description": "Delete episode.h5 on failed trials after verify (keeps disk lean). SUCCESS trials always keep h5." }
+      },
+      "description": "Scan runs/ for trial dirs older than min_age_s, batch-push to HuggingFace (.hf_pushed marker), verify by repo file listing (.hf_verified), then prune heavy files (bag/, h5 on failure, sidecar bodies) keeping index.json + trial.json + markers. SUCCESS once batch complete. FAILURE on HF transport error. Safe to run repeatedly — each phase is idempotent."
     }
   }
 }

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "tree_id": "meta/refine/v1",
+  "description": "Meta-tree: refines another tree via the bt-author skill. Caller sets the target tree path on the bus before launching this tree (channel: ctl.bt-author.request). v1 calls bt-author with --once and emits the result. Promotion to root is a human decision — proposed patches land in proposed/ and are NOT auto-applied. Wire this into your CI / cron / a /bt-author skill, never into root.json.",
+  "root": {
+    "type": "sequence",
+    "name": "refine-pipeline",
+    "children": [
+      {
+        "type": "bus_emit",
+        "name": "evt.refine.start",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "refine.start",
+          "data": {"meta_tree": "meta/refine/v1"}
+        }
+      },
+      {
+        "type": "skill",
+        "name": "bt-author-respond",
+        "skill": "bt-author",
+        "args": ["respond", "--once"],
+        "timeout_s": 1800.0
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.refine.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "refine.done",
+          "data": {"note": "proposal staged in proposed/; promotion is manual"}
+        }
+      }
+    ]
+  }
+}

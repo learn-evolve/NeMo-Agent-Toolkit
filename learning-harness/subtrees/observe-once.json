@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "tree_id": "subtree/observe-once/v1",
+  "description": "Read one obs frame, then publish a structured marker on evt.log. Subtree used by the smoke root and by any larger tree that wants a verified-grounded state before issuing act.cmd.",
+  "root": {
+    "type": "sequence",
+    "name": "observe-once",
+    "children": [
+      {
+        "type": "skill",
+        "name": "observe-skill",
+        "skill": "observe",
+        "args": ["--timeout", "2.0"],
+        "timeout_s": 5.0
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.observe.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "subtree.observe_once.done",
+          "data": {"subtree": "observe-once/v1"}
+        }
+      }
+    ]
+  }
+}

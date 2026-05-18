@@ -220,23 +220,22 @@ From `innate-docs/software/advanced/ros2-reference.md` and verified against
 
 ## 6. Stack components — `harness up` map
 
-`lib/up.sh` brings up the supporting stack in dependency order. State is
-mirrored to `state/stack.json`.
+`cmd/stack/up.sh` brings up the supporting stack in dependency order.
+State is mirrored to `state/stack.json`.
 
 ```
-redis (required)   ──► ollama (required)   ──► obs_bridge (ROS, optional)   ──► agents (optional)
+redis (required)   ──► obs_bridge (ROS, optional)   ──► agents (optional)
 ```
 
 | Component     | Backed by                                | Up command          | Brings what online |
 | ------------- | ----------------------------------------- | ------------------- | ------------------ |
 | `redis`       | `docker-compose.redis.yml` in innate-os  | `harness redis up`  | RedisBus + obs_bridge transport |
-| `ollama`      | `docker-compose.ollama.yml` in innate-os | `harness ollama up` | Local LLM for the role/feedback agents |
 | `obs_bridge`  | `ros2 launch obs_bridge obs_bridge.launch.py` | `harness up obs_bridge` | ROS↔Redis translator. Requires `source /opt/ros/humble/setup.bash` + the innate-os overlay before invocation. |
 | agents        | Python scripts in `~/innate-os/agents/`  | `harness agents start <name>` | The innate-side agents (`harness_agent`, `role_agent`, `watcher_agent`, …) |
 | **foxglove**  | `ros-humble-foxglove-bridge` (installed) | `harness foxglove up` | WebSocket bridge on `:8765` for live visualization at app.foxglove.dev |
 
-Currently `state/stack.json` reports `redis`, `ollama`, `obs_bridge`, and
-all agents as `down` / `skipped`. Nothing is brought up at install time —
+Currently `state/stack.json` reports `redis`, `obs_bridge`, and all
+agents as `down` / `skipped`. Nothing is brought up at install time —
 you must explicitly `harness up`.
 
 ---
@@ -327,7 +326,7 @@ harness refs sync
 # 1. Bring up the supporting stack.
 source /opt/ros/humble/setup.bash
 source ~/innate-os/ros2_ws/install/setup.bash
-harness up                       # redis + ollama + obs_bridge
+harness up                       # redis + obs_bridge
 
 # 2. (Optional) Foxglove for live viz.
 harness foxglove up              # ws://<robot-ip>:8765 → app.foxglove.dev

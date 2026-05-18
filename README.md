@@ -36,7 +36,7 @@ Re-running is safe; every step is idempotent. The script will:
   cmd/                                   # subcommand dispatchers
     install/{claude,openclaw}.sh
     refs/{refs,mounts,link}.sh
-    stack/{up,redis,ollama,foxglove,detect,claude_shim}.sh
+    stack/{up,redis,foxglove,detect,claude_shim}.sh
     learn/                               # 3-tier surface → ~/skills + ~/agents
       learn.sh, reset.sh, observe.sh, plan.sh, exp.sh, episode.sh,
       bt.sh, hf.sh, oe.sh

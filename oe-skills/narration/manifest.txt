@@ -1,0 +1,49 @@
+# Files patched by the 10-agent narration sweep on 2026-05-18.
+# Excludes narration.py itself, agents/ (pure metadata),
+# xylophone_orchestrator.py and slam_explore.py (already narrated pre-sweep).
+
+# Arm primitives
+/home/jetson1/innate-os/skills/arm_move_to_xyz.py
+/home/jetson1/innate-os/skills/arm_circle_motion.py
+/home/jetson1/innate-os/skills/arm_zero_position.py
+/home/jetson1/innate-os/skills/arm_utils.py
+
+# Navigation
+/home/jetson1/innate-os/skills/navigate_to_position.py
+/home/jetson1/innate-os/skills/navigate_to_position_sim.py
+/home/jetson1/innate-os/skills/navigate_with_vision.py
+
+# Perception
+/home/jetson1/innate-os/skills/look_around.py
+/home/jetson1/innate-os/skills/scan_for_objects.py
+/home/jetson1/innate-os/skills/detect_opponent_move.py
+
+# Chess manipulation
+/home/jetson1/innate-os/skills/pick_up_piece_simple.py
+/home/jetson1/innate-os/skills/recalibrate_manual.py
+/home/jetson1/innate-os/skills/record_position.py
+
+# Chess state
+/home/jetson1/innate-os/skills/reset_chess_game.py
+/home/jetson1/innate-os/skills/update_chess_state.py
+
+# Email/comms
+/home/jetson1/innate-os/skills/send_email.py
+/home/jetson1/innate-os/skills/send_picture_via_email.py
+/home/jetson1/innate-os/skills/retrieve_emails.py
+
+# Audio/HITL
+/home/jetson1/innate-os/skills/head_emotion.py
+/home/jetson1/innate-os/skills/human_supervisor.py
+
+# System
+/home/jetson1/innate-os/skills/system_check.py
+
+# Debug scripts
+/home/jetson1/innate-os/scripts/debug/arm_goto_loop.py
+/home/jetson1/innate-os/scripts/debug/nav_forward.py
+/home/jetson1/innate-os/scripts/debug/disparity_visualizer.py
+
+# Inputs
+/home/jetson1/innate-os/inputs/arm_vitals_input.py
+/home/jetson1/innate-os/inputs/micro_input.py

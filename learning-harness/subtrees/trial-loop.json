@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "tree_id": "subtree/trial-loop/v1",
+  "description": "Cyclic trial lifecycle. One iteration: announce → ground-state via observe-once → emit ctl.trial.start → emit ctl.trial.go → settle → emit ctl.trial.stop → emit episode-close request. Wrapped in a Retry(n=3) so a single failing iteration restarts the loop rather than tearing down the whole root. Real per-trial work goes inside this subtree (replace the settle wait with a real step subtree).",
+  "root": {
+    "type": "retry",
+    "name": "trial-loop-retry",
+    "n": 3,
+    "child": {
+      "type": "sequence",
+      "name": "trial-iteration",
+      "children": [
+        {
+          "type": "bus_emit",
+          "name": "evt.trial.iter",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "trial.iter.begin",
+            "data": {"subtree": "trial-loop/v1"}
+          }
+        },
+        {
+          "type": "subtree",
+          "name": "ground-state-each-iter",
+          "path": "observe-once.json"
+        },
+        {
+          "type": "bus_emit",
+          "name": "ctl.trial.start",
+          "channel": "ctl.trial.start",
+          "payload": {
+            "ts": 0,
+            "source": "bt-runner",
+            "tree": "trial-loop/v1"
+          }
+        },
+        {
+          "type": "bus_emit",
+          "name": "ctl.trial.go",
+          "channel": "ctl.trial.go",
+          "payload": {
+            "ts": 0,
+            "source": "bt-runner"
+          }
+        },
+        {
+          "type": "subtree",
+          "name": "pick-place-real-work",
+          "path": "pick_all_yellow_to_crate.json"
+        },
+        {
+          "type": "bus_emit",
+          "name": "ctl.trial.stop",
+          "channel": "ctl.trial.stop",
+          "payload": {
+            "ts": 0,
+            "source": "bt-runner",
+            "result": "ok"
+          }
+        },
+        {
+          "type": "bus_emit",
+          "name": "evt.episode.close.request",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "trial.iter.end",
+            "data": {"result": "ok"}
+          }
+        }
+      ]
+    }
+  }
+}

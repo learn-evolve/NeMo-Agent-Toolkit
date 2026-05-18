@@ -1,7 +1,7 @@
 # Skill development loop — design
 
-Goal: run an experiment of N trials against a skill, let mid (Ollama) and
-high (Claude) tiers iterate on it, and end with a production-grade rewrite
+Goal: run an experiment of N trials against a skill, let mid (Claude Haiku)
+and high (Claude Opus) tiers iterate on it, and end with a production-grade rewrite
 that includes empirical takeaways. Every LLM message lands in a central
 JSON-formatted directory; every artefact is pushed to HuggingFace.
 
@@ -104,8 +104,8 @@ camera_retreat.py          # "no obs → back off 10cm and re-observe"
 Each heuristic is `def propose(snapshot: dict) -> Optional[dict]` returning a
 PlanAmend candidate. The agent runs all heuristics each tick, and either:
 - Uses the heuristic directly when confidence ≥ threshold, or
-- Feeds the heuristic's suggestion + snapshot to Ollama to produce a final
-  PlanAmend with a rationale.
+- Feeds the heuristic's suggestion + snapshot to Claude Haiku (via the
+  mid-corrector tool-use loop) to produce a final PlanAmend with a rationale.
 
 This is the "make sure wrist rotates more to get block in frame and make it
 a general function" pattern.
@@ -139,7 +139,7 @@ operator: harness exp run --skill reach-cube --intent "pick & place" --trials 10
               │     publish ctl.trial.start → log-stream opens trial dir
               │     for step in trial.skill_chain:
               │         run step (skill subprocess)
-              │         mid-corrector tick → ctl.plan.amend (heuristic+ollama)
+              │         mid-corrector tick → ctl.plan.amend (Claude Haiku)
               │            ↳ low-executor → ctl.plan.applied|rejected
               │            ↳ mirror kind=amend.proposal + amend.outcome
               │         await step success_criteria or timeout

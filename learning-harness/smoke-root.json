@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "tree_id": "smoke/root/v1",
+  "description": "Vertical-slice smoke tree. Demonstrates: subtree expansion (observe-once), the bus_emit leaf, the wait leaf (RUNNING for N ticks), and the always_success leaf. Ticks through to SUCCESS under the new py_trees engine.",
+  "root": {
+    "type": "sequence",
+    "name": "smoke-root",
+    "children": [
+      {
+        "type": "bus_emit",
+        "name": "evt.smoke.start",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "smoke.start",
+          "data": {"tree": "smoke/root/v1"}
+        }
+      },
+      {
+        "type": "subtree",
+        "name": "ground-state",
+        "path": "subtrees/observe-once.json"
+      },
+      {
+        "type": "wait",
+        "name": "settle",
+        "ticks": 3
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.smoke.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "bt-runner",
+          "event": "smoke.done",
+          "data": {"tree": "smoke/root/v1", "result": "ok"}
+        }
+      },
+      {
+        "type": "always_success",
+        "name": "terminal"
+      }
+    ]
+  }
+}

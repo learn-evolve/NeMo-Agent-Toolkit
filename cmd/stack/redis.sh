@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # redis.sh — manage the Redis Docker container declared in
-# innate-os/docker-compose.redis.yml. Mirrors ollama.sh style.
+# innate-os/docker-compose.redis.yml.
 set -euo pipefail
 # shellcheck source=../../shlib/common.sh
 . "$(dirname "$0")/../../shlib/common.sh"

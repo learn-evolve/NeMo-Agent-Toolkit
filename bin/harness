@@ -23,12 +23,11 @@ commands:
   shell                   add `source env.sh` to ~/.zshrc and ~/.bashrc
   refs <sub>              manage VCS reference imports: list | sync | add | path
   mounts <sub>            manage local symlink mounts:  list | link | add | path
-  ollama <sub>            manage local Ollama container: up | down | status | pull | shell | logs | url
   redis  <sub>            manage local Redis container:  up | down | status | ping | shell | logs | url
   foxglove <sub>          manage foxglove_bridge:        up | down | status | logs | url
   claude-shim <sub>       OpenAI-compatible Claude CLI shim: up | down | status | ping | logs | url
   oe <sub>                run OpenEvolve projects:       list | run | stuck | path | help
-  up [--no-ros] [--no-agents] [<comp>]   bring stack up (redis -> ollama -> obs_bridge -> agents)
+  up [--no-ros] [--no-agents] [<comp>]   bring stack up (redis -> obs_bridge -> agents)
   down [<comp>]           stop the stack (or one component)
   status                  per-component state table (or `harness status detect` for installs)
   restart <comp>          stop+start one component
@@ -43,6 +42,8 @@ commands:
   observe                 one-shot read of obs_bridge state from the bus
   plan <mode>             dispatch a planner:            online | offline
   bt <sub>                behavior trees (bt-runner):    validate | run | apply-patch | respond
+  start [--tree PATH|--smoke] launch the BT to rule them all
+                          (default: learning-harness/root.json)
   exp <sub>               experiment lifecycle:          plan | run | consolidate | eval
   test-cycle [--only L]   smoke-test every skill + agent (docstring, import,
                           narration import, --help, serve smoke if redis is up)
@@ -75,7 +76,6 @@ case "$cmd" in
   shell)   exec bash "$SHLIB/shell.sh" "$@" ;;
   refs)    exec bash "$CMD/refs/refs.sh" "$@" ;;
   mounts)  exec bash "$CMD/refs/mounts.sh" "$@" ;;
-  ollama)  exec bash "$CMD/stack/ollama.sh" "$@" ;;
   redis)   exec bash "$CMD/stack/redis.sh" "$@" ;;
   foxglove) exec bash "$CMD/stack/foxglove.sh" "$@" ;;
   claude-shim) exec bash "$CMD/stack/claude_shim.sh" "$@" ;;
@@ -93,6 +93,20 @@ case "$cmd" in
   observe) exec bash "$CMD/learn/observe.sh" "$@" ;;
   plan)    exec bash "$CMD/learn/plan.sh" "$@" ;;
   bt)      exec bash "$CMD/learn/bt.sh" "$@" ;;
+  start)
+    # The BT to rule them all. Defaults to learning-harness/root.json;
+    # pass --tree <path> to launch a different one (e.g. smoke-root.json).
+    tree="$ROOT/learning-harness/root.json"
+    extra=()
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --tree) tree="$2"; shift 2 ;;
+        --smoke) tree="$ROOT/learning-harness/smoke-root.json"; shift ;;
+        *) extra+=("$1"); shift ;;
+      esac
+    done
+    exec bash "$CMD/learn/bt.sh" run "$tree" "${extra[@]}"
+    ;;
   exp)     exec bash "$CMD/learn/exp.sh" "$@" ;;
   hf)      exec bash "$CMD/learn/hf.sh" "$@" ;;
   test-cycle) exec "$ROOT/bin/test-cycle" "$@" ;;

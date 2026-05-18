@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # up.sh — `harness up|down|status|restart|logs|agents` production launcher.
-# Brings the local stack up in dependency order per planning/100-build-plan §22
-# (Stage C C.7 — first real evolution loop runtime needs):
+# Brings the local stack up in dependency order:
 #
-#   Redis container -> Ollama container -> obs_bridge ROS node -> innate-os agents
+#   Redis container -> obs_bridge ROS node -> innate-os agents
 #
 # Hard rules:
 #   - Pure bash; no new python deps.
 #   - Idempotent (up-when-up is a no-op).
 #   - `harness up` exits 0 even if optional components fail (e.g. ros2 not sourced).
-#     Required components: redis, ollama. Optional: obs_bridge, agents.
+#     Required components: redis. Optional: obs_bridge, agents.
 set -euo pipefail
 # shellcheck source=../../shlib/common.sh
 . "$(dirname "$0")/../../shlib/common.sh"
@@ -74,7 +73,6 @@ PY
 # ---- component primitives -------------------------------------------------
 
 _dispatch_redis()  { bash "$LIB_DIR/redis.sh"  "$@"; }
-_dispatch_ollama() { bash "$LIB_DIR/ollama.sh" "$@"; }
 
 _redis_up() {
   info "redis: starting"
@@ -93,25 +91,6 @@ _redis_down() {
   info "redis: stopping"
   _dispatch_redis down || warn "redis down returned non-zero"
   _stack_set redis down
-}
-
-_ollama_up() {
-  info "ollama: starting"
-  if _dispatch_ollama up; then
-    _stack_set ollama up "container=ollama"
-    ok "ollama: up"
-    return 0
-  else
-    _stack_set ollama failed
-    err "ollama: failed to start"
-    return 1
-  fi
-}
-
-_ollama_down() {
-  info "ollama: stopping"
-  _dispatch_ollama down || warn "ollama down returned non-zero"
-  _stack_set ollama down
 }
 
 # obs_bridge: optional. Requires ros2 sourced on PATH.
@@ -234,16 +213,16 @@ cmd_up_usage() {
 harness up [--no-ros] [--no-agents] [<component>]
 
   Bring up the local stack in dependency order:
-    redis (required) -> ollama (required) -> obs_bridge (ROS, optional) -> agents (optional)
+    redis (required) -> obs_bridge (ROS, optional) -> agents (optional)
 
   Options:
     --no-ros        skip obs_bridge (do not invoke `ros2 launch`)
     --no-agents     skip innate-os agents (harness_agent, role_agent)
-    <component>     bring up only one: redis | ollama | obs_bridge | agents | <agent_name>
+    <component>     bring up only one: redis | obs_bridge | agents | <agent_name>
 
   Exits 0 even if optional components fail (warning logged). Required components
-  (redis, ollama) are checked; their failure is reported but does not abort up
-  for the remaining components.
+  (redis) are checked; their failure is reported but does not abort up for the
+  remaining components.
 EOF
 }
 
@@ -263,7 +242,6 @@ cmd_up() {
   if [ -n "$only" ]; then
     case "$only" in
       redis)      _redis_up      || true; return 0 ;;
-      ollama)     _ollama_up     || true; return 0 ;;
       obs_bridge) _obs_bridge_up || true; return 0 ;;
       agents)     _agents_up     || true; return 0 ;;
       *)
@@ -279,7 +257,6 @@ cmd_up() {
 
   info "harness up: bringing stack up in dependency order"
   _redis_up  || warn "redis up failed — continuing"
-  _ollama_up || warn "ollama up failed — continuing"
   if [ "$no_ros" = 0 ]; then
     _obs_bridge_up || warn "obs_bridge up failed — continuing"
   else
@@ -304,7 +281,7 @@ cmd_down_usage() {
   cat >&2 <<'EOF'
 harness down [<component>]
 
-  Stop the stack in reverse dependency order (agents -> obs_bridge -> ollama -> redis).
+  Stop the stack in reverse dependency order (agents -> obs_bridge -> redis).
   Or pass one component name to stop only that.
 EOF
 }
@@ -315,7 +292,6 @@ cmd_down() {
     case "$only" in
       -h|--help) cmd_down_usage; return 0 ;;
       redis)      _redis_down;      return 0 ;;
-      ollama)     _ollama_down;     return 0 ;;
       obs_bridge) _obs_bridge_down; return 0 ;;
       agents)     _agents_down;     return 0 ;;
       *)
@@ -330,7 +306,6 @@ cmd_down() {
   info "harness down: reversing stack"
   _agents_down
   _obs_bridge_down
-  _ollama_down
   _redis_down
   ok "harness down: complete"
 }
@@ -344,13 +319,6 @@ _component_state() {
     redis)
       if have docker && docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^harness-redis$'; then
         echo -e "up\tharness-redis"
-      else
-        echo -e "not running\t-"
-      fi
-      ;;
-    ollama)
-      if have docker && docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^ollama$'; then
-        echo -e "up\tollama"
       else
         echo -e "not running\t-"
       fi
@@ -380,7 +348,7 @@ _component_state() {
 cmd_status() {
   printf '%-22s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
   printf '%-22s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
-  local rows=(redis ollama obs_bridge)
+  local rows=(redis obs_bridge)
   for a in "${INNATE_AGENTS[@]}"; do rows+=("agent.$a"); done
   local row state_pid state pid since
   for row in "${rows[@]}"; do
@@ -417,7 +385,6 @@ cmd_logs() {
   done
   case "$comp" in
     redis)      have docker && docker logs --tail "$tail_n" harness-redis ;;
-    ollama)     have docker && docker logs --tail "$tail_n" ollama ;;
     obs_bridge) tail -n "$tail_n" "$LOGS_DIR/obs_bridge.log" 2>/dev/null || warn "no log yet" ;;
     *)
       if [ -f "$LOGS_DIR/${comp}.log" ]; then
@@ -507,7 +474,7 @@ Production launcher for the local stack (Stage C C.7 runtime).
   logs    <component> [--tail N]                  view logs
   agents  <list|start|stop|status>                wrap individual agents
 
-Components: redis, ollama, obs_bridge, agents (or any innate-os agent name).
+Components: redis, obs_bridge, agents (or any innate-os agent name).
 EOF
 }
 

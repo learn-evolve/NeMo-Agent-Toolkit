@@ -12,11 +12,10 @@ trial:
 
 mid:
   plan_amend_hz: 2.0
-  ollama_url: http://localhost:11434
-  ollama_model: llama3.1:8b-instruct-q4_K_M
+  model: claude-haiku-4-5-20251001
   buffer_log_lines: 32
   buffer_obs_seconds: 4.0
-  json_grammar: true
+  tool_choice: any
   drop_in_flight_on_new_tick: true
   cot_stream_to_annotate: true
 

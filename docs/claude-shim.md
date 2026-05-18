@@ -64,7 +64,7 @@ Token usage from the Claude side is forwarded as
 | Env var                 | Default              | What it sets                  |
 | ----------------------- | -------------------- | ----------------------------- |
 | `CLAUDE_SHIM_HOST`      | `127.0.0.1`          | bind host                     |
-| `CLAUDE_SHIM_PORT`      | `11435`              | bind port (Ollama is 11434)   |
+| `CLAUDE_SHIM_PORT`      | `11435`              | bind port                     |
 | `CLAUDE_SHIM_MODEL`     | `claude-sonnet-4-6`  | default model when request omits one |
 | `CLAUDE_SHIM_BUDGET_USD`| `5.0`                | hard ceiling per call (`0` disables) |
 | `CLAUDE_SHIM_BIN`       | `claude`             | which `claude` binary to spawn |

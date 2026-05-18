@@ -83,13 +83,23 @@ def check_module_docstring(py_path: Path) -> Tuple[bool, str]:
 
 
 def try_import(py_path: Path, mod_name: str):
-    """Import the .py file under a synthetic module name. Returns (mod, error)."""
+    """Import the .py file under a synthetic module name. Returns (mod, error).
+
+    Registers the module in sys.modules before exec — without that, any
+    module-level `@dataclass` decoration fails inside the dataclass
+    machinery (it looks up `sys.modules[cls.__module__].__dict__` to
+    resolve forward references)."""
     try:
         spec = importlib.util.spec_from_file_location(mod_name, py_path)
         if spec is None or spec.loader is None:
             return None, "spec_from_file_location returned None"
         mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        sys.modules[mod_name] = mod
+        try:
+            spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        except Exception:
+            sys.modules.pop(mod_name, None)
+            raise
         return mod, None
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"

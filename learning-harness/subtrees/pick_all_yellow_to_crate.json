@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "tree_id": "subtree/pick_all_yellow_to_crate/v1",
+  "description": "Pick every yellow block on the floor and place each in the crate at base_link (0.20,-0.25,0.20). Composes existing skills only: reset, observe, pick_block, arm_move_to_xyz, stuck_recovery. Outer Retry n=12 iterates pick-and-place; exits when the wrapped pick fails (no more yellow visible) or budget exhausts.",
+  "root": {
+    "type": "sequence",
+    "name": "pick_all_yellow_to_crate_root",
+    "children": [
+      {
+        "type": "skill",
+        "name": "ground_truth_reset",
+        "skill": "reset",
+        "args": []
+      },
+      {
+        "type": "skill",
+        "name": "initial_observe",
+        "skill": "observe",
+        "args": ["--select", "proprio,cam_1,cam_2"]
+      },
+      {
+        "type": "retry",
+        "name": "pick_place_loop",
+        "n": 12,
+        "child": {
+          "type": "sequence",
+          "name": "one_yellow_cycle",
+          "children": [
+            {
+              "type": "skill",
+              "name": "observe_before_pick",
+              "skill": "observe",
+              "args": ["--select", "proprio,cam_1,cam_2"]
+            },
+            {
+              "type": "skill",
+              "name": "pick_yellow_block",
+              "skill": "stuck_recovery",
+              "args": [
+                "--wrap", "pick_block",
+                "--wrap-args", "--color=yellow --object-type=block",
+                "--max-retries", "3",
+                "--backup-on-stall", "true"
+              ],
+              "timeout_s": 45.0
+            },
+            {
+              "type": "skill",
+              "name": "observe_post_grasp",
+              "skill": "observe",
+              "args": ["--select", "proprio"]
+            },
+            {
+              "type": "skill",
+              "name": "move_above_crate",
+              "skill": "arm_move_to_xyz",
+              "args": [
+                "--frame", "base_link",
+                "--x", "0.20",
+                "--y", "-0.25",
+                "--z", "0.30"
+              ],
+              "timeout_s": 20.0
+            },
+            {
+              "type": "skill",
+              "name": "place_in_crate",
+              "skill": "arm_move_to_xyz",
+              "args": [
+                "--frame", "base_link",
+                "--x", "0.20",
+                "--y", "-0.25",
+                "--z", "0.20",
+                "--open-gripper-on-arrive", "true"
+              ],
+              "timeout_s": 20.0
+            },
+            {
+              "type": "skill",
+              "name": "retract_above_crate",
+              "skill": "arm_move_to_xyz",
+              "args": [
+                "--frame", "base_link",
+                "--x", "0.20",
+                "--y", "-0.25",
+                "--z", "0.35"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "type": "skill",
+        "name": "final_observe",
+        "skill": "observe",
+        "args": ["--select", "proprio,cam_1,cam_2"]
+      }
+    ]
+  }
+}

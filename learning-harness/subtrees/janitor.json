@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "tree_id": "subtree/janitor/v1",
+  "description": "Hourly disk janitor. Tick the loop forever: wait 1 hour, then push-and-prune every trial dir older than 1 hour. HF receives EVERYTHING (success + failure, bags + h5 + logs) — local pruning is disk-management only, never data loss. Pruning gated on .hf_verified (read-back confirms the commit landed); without that marker nothing gets deleted. Bags always pruned locally after verify (they're large and live on HF); episode.h5 kept locally on success (fast access for ML training) and pruned on failure; large jsonl sidecars truncated with a tombstone line. The local index.json + trial.json + marker files always survive so an LLM can audit history without re-fetching from HF.",
+  "root": {
+    "type": "retry",
+    "name": "janitor-retry",
+    "n": 1000000,
+    "child": {
+      "type": "sequence",
+      "name": "janitor-cycle",
+      "children": [
+        {
+          "type": "wait_seconds",
+          "name": "hourly-gate",
+          "seconds": 3600.0
+        },
+        {
+          "type": "bus_emit",
+          "name": "evt.janitor.cycle.start",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "janitor.cycle.start",
+            "data": {"subtree": "janitor/v1"}
+          }
+        },
+        {
+          "type": "push_and_prune",
+          "name": "drain",
+          "min_age_s": 3600,
+          "max_per_tick": 8,
+          "require_confirm": true,
+          "dry_run": false,
+          "delete_h5_on_failure": true
+        },
+        {
+          "type": "bus_emit",
+          "name": "evt.janitor.cycle.done",
+          "channel": "evt.log",
+          "payload": {
+            "ts": 0,
+            "tier": "low",
+            "agent": "bt-runner",
+            "event": "janitor.cycle.done",
+            "data": {"subtree": "janitor/v1"}
+          }
+        }
+      ]
+    }
+  }
+}

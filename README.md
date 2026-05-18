@@ -117,7 +117,7 @@ docstrings) plus the most recent trial dir + harness logs in
 # All three should print "validate-tree: OK":
 harness bt validate ~/.learning-harness/learning-harness/root.json
 harness bt validate ~/.learning-harness/learning-harness/subtrees/trial-loop.json
-harness bt validate ~/.learning-harness/learning-harness/subtrees/pick_with_setup.json
+harness bt validate ~/.learning-harness/learning-harness/subtrees/pick_and_place_loop.json
 
 # Smoke-test every skill + agent (docstrings, import, --help, narration import, optional redis-serve smoke):
 harness test-cycle

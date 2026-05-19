@@ -192,7 +192,7 @@ On HuggingFace:
 ├── cmd/{install,learn,refs,stack}/   # subcommand dispatchers
 ├── contracts/          # bus schemas + YAML (events, routes, channels, bt, policy)
 ├── docs/               # this directory
-├── env.sh, setup.sh, requirements.txt, README.md, CLAUDE.md
+├── env.sh, setup.sh, pyproject.toml, uv.lock, .python-version, README.md, CLAUDE.md
 ├── learning-harness/   # JSON behavior tree definitions (LLM-editable)
 │   ├── root.json
 │   ├── smoke-root.json

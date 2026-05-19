@@ -19,7 +19,7 @@ The first run after a fresh checkout will show two failures:
 Both were pre-existing at the time docs were written. Other failures usually mean:
 
 - **`narration_imported: Narration not imported`** — `pylib/` not on PYTHONPATH. Source env.sh.
-- **`import: ModuleNotFoundError: anthropic`** — pip install missing. `pip install -r ~/.learning-harness/requirements.txt`.
+- **`import: ModuleNotFoundError: anthropic`** — uv env missing or stale. `cd ~/.learning-harness && uv sync` (or `pip install anthropic` into the active env).
 - **`serve_smoke: no narration heard (verb=serve)`** — agent startup is too slow for the 1s smoke window. Usually a heavy import at module load. Defer the import (see `mid-corrector`'s `_ensure_client()` pattern).
 - **`docstring: missing markers`** — open the skill's `skill.py` docstring; add `Success:`, `Failure:`, `Metrics:` blocks.
 

@@ -17,6 +17,15 @@ for tool in claude openclaw; do
   bash "$ROOT/cmd/install/$tool.sh" || warn "install-$tool exited non-zero (continuing)"
 done
 
+# Python deps for ~/skills and ~/agents — managed via uv (pyproject.toml +
+# uv.lock + .python-version). Sync only if uv is on PATH; otherwise emit a
+# hint so the operator can install it.
+if command -v uv >/dev/null 2>&1; then
+  (cd "$ROOT" && uv sync) || warn "uv sync had failures (continuing)"
+else
+  warn "uv not on PATH — install with \`pip install --user uv\` then run \`cd $ROOT && uv sync\`"
+fi
+
 step "3/6  link shared assets"
 bash "$ROOT/cmd/refs/link.sh"
 

@@ -8,15 +8,40 @@ Reproducible bootstrap for the three CLI tools used on this account:
 ## Quick start (one-time setup)
 
 ```sh
+# 1. Install uv (one-time; pin Python interpreter and resolve deps).
+pip install --user uv
+
+# 2. Run the bootstrap.
 ~/.learning-harness/setup.sh
 ```
 
 Re-running is safe; every step is idempotent. The script will:
 
 1. **Detect** which tools are already installed and report versions.
-2. **Install** anything missing (skips tools that exist).
+2. **Install** anything missing (skips tools that exist), then `uv sync`
+   to materialize the Python env from `pyproject.toml` + `uv.lock`
+   (skipped with a warning if `uv` is not on PATH).
 3. **Link** `~/skills` and `~/agents` into each tool's expected path.
 4. **Wire shell** by appending one `source` line to `~/.zshrc` / `~/.bashrc`.
+
+### Python env via uv
+
+The shared deps for everything under `~/skills/*` and `~/agents/*` are pinned
+in `pyproject.toml`, locked in `uv.lock`, and resolved against the Python
+version in `.python-version` (currently `3.10` to match the Jetson's
+`/usr/bin/python3.10`).
+
+```sh
+cd ~/.learning-harness
+uv sync                         # create .venv, install pinned deps
+uv sync --group dev             # also install pytest + ruff
+uv add <pkg>                    # add a new dep (updates pyproject + uv.lock)
+uv run python skill.py          # run a script inside the env
+```
+
+`pylib/harness/` is intentionally NOT installed as a package — it lives on
+`PYTHONPATH` via `env.sh`, per the layout convention in this repo's
+`CLAUDE.md`.
 
 ## Architecture — three tiers (continuous + BT + skill-author)
 
@@ -155,7 +180,7 @@ pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
 .learning-harness/                       # pure infrastructure; no skill/agent code
   CLAUDE.md, README.md, INTERFACING.md, LOOP.md, RECOMMENDATIONS.md
   setup.sh, env.sh, .env*
-  requirements.txt                       # python deps for ~/skills + ~/agents
+  pyproject.toml, uv.lock, .python-version  # uv-managed python env for ~/skills + ~/agents
 
   bin/                                   # CLIs
     harness                              # main entry (thin dispatcher)

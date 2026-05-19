@@ -97,7 +97,7 @@ channels:
       color: str?
       shape: str?
       prompt: str?              # alternative to color/shape — free text
-      crate_xyz: [float, float, float]?
+      crate_xyz: "[float, float, float]?"
       meta: object?
     purpose: |
       Set the focus task for the continuous planner. goal_router bridges
@@ -159,7 +159,7 @@ channels:
       ts: float
       source: str               # "vlm_depth_guide" | etc.
       target: object?           # detection that's been held (track id, class, xyz)
-      ee_xyz: [float, float, float]?
+      ee_xyz: "[float, float, float]?"
       stuck_for_s: float
     purpose: |
       Continuous planner observed the arm stalled with a target in view.

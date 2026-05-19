@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "tree_id": "subtree/per_attempt/v1",
+  "description": "Per-attempt loop. Each pass: (1) reset & inspect the world fresh so the next attempt plans against current state, (2) signal the continuous planner with the active task, (3) wait for ctl.task.complete, (4) inspect the scene to verify success vs the task, (5) announce the result on the bus (narrator narrates), (6) wait for ctl.voice.feedback — silence defaults to verdict=retry, an explicit 'next/success/abandon' exits the loop. The retry decorator wraps this; the parent controls how many attempts to grant.",
+  "root": {
+    "type": "sequence",
+    "name": "per-attempt-cycle",
+    "children": [
+      {"type": "bus_emit", "name": "evt.attempt.start", "channel": "evt.log",
+       "payload": {"tier": "low", "agent": "per_attempt",
+                   "event": "attempt.start", "level": "info",
+                   "data": {"phase": "inspect_world"}}},
+
+      {"type": "skill", "name": "inspect-world",
+       "skill": "reset",
+       "args": [],
+       "timeout_s": 30.0},
+
+      {"type": "bus_emit", "name": "evt.attempt.planning", "channel": "evt.log",
+       "payload": {"tier": "low", "agent": "per_attempt",
+                   "event": "attempt.planning", "level": "info",
+                   "data": {"phase": "execute"}}},
+
+      {"type": "selector",
+       "name": "execute-or-timeout",
+       "children": [
+         {"type": "bus_wait",
+          "name": "wait-task-complete",
+          "channel": "ctl.task.complete",
+          "timeout_ticks": 1500},
+         {"type": "always_success", "name": "execute-timeout-fallback"}
+       ]},
+
+      {"type": "skill", "name": "inspect-result",
+       "skill": "inspect_scene",
+       "args": ["--mode", "verify", "--timeout", "5.0"],
+       "timeout_s": 20.0},
+
+      {"type": "bus_emit", "name": "evt.attempt.result_spoken", "channel": "evt.log",
+       "payload": {"tier": "low", "agent": "per_attempt",
+                   "event": "attempt.result", "level": "info",
+                   "data": {"phase": "awaiting_feedback",
+                            "spoken": "Attempt complete. Say try again, next, or stop."}}},
+
+      {"type": "selector",
+       "name": "feedback-or-default-retry",
+       "children": [
+         {"type": "bus_wait",
+          "name": "wait-voice-feedback",
+          "channel": "ctl.voice.feedback",
+          "timeout_ticks": 200},
+         {"type": "always_success", "name": "no-feedback-default-retry"}
+       ]},
+
+      {"type": "bus_emit", "name": "evt.attempt.done", "channel": "evt.log",
+       "payload": {"tier": "low", "agent": "per_attempt",
+                   "event": "attempt.done", "level": "info",
+                   "data": {"note": "outer retry decorator decides whether to loop"}}}
+    ]
+  }
+}

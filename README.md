@@ -43,33 +43,45 @@ uv run python skill.py          # run a script inside the env
 `PYTHONPATH` via `env.sh`, per the layout convention in this repo's
 `CLAUDE.md`.
 
-## Architecture — three tiers (continuous + BT + skill-author)
+## Architecture — three tiers
 
-The harness no longer drives the robot by composing blocking pick/arm
-skill leaves inside a behavior tree. Instead, three concurrent tiers
-talk to each other on the Redis bus:
+The harness drives the robot via three concurrent tiers on the Redis bus.
+Skills live in `~/skills/`, agents in `~/agents/`.
 
 ```
-TIER 1 — Continuous planner (the REAL planner; long-running, peer services)
-  goal_router          task_supervisor      base_explore
-  vlm_depth_guide      task_filter_node     sampling_controller
-  perception_bridge    innate_logger        innate_uninavid
-  innate_training_node
+LOW  — long-running skill daemons + one-shot BT leaves (~/skills/*)
+  daemons     : sysmon, low-ingest, voice_router, narrator,
+                goal_router, task_supervisor, base_explore,
+                vlm_depth_guide, look_around_inspector,
+                bt-author, bt-runner   ┐
+  + ROS:       maurice_bringup.launch  ├─ all in CONTINUOUS_SERVICES,
+                                       ┘  brought up by `harness up`
+  one-shots   : observe, reset, inspect_scene, arm_health,
+                systems_check, launch_arm_stack, arm_move_to_xyz,
+                online-planner, plan_synth, prompt_refine,
+                stuck_recovery, boot_announce, come_here, follow_me,
+                watch_human_demo, pick_block (legacy)
+  per-trial   : log-stream, episode-close, bag-recorder, low-executor
+  batch       : data-harvester, vlm-labeler
 
-TIER 2 — BT planner (bt-runner; signals the continuous planner)
-  emits:    ctl.task.set, ctl.goal.override, ctl.trial.start/go/stop
-  observes: ctl.task.complete, evt.task.progress, evt.stuck.detected (bus_wait)
+MID  — long-running agent daemons (~/agents/{mid-corrector,mid-skill-tester})
+  also in CONTINUOUS_SERVICES; both run `serve` mode under harness up
+  mid-corrector  : Haiku 2 Hz PlanAmend proposer on obs.proprio / evt.log
+  mid-skill-tester: trial executor; walks plan JSONs, emits trial lifecycle
 
-TIER 3 — Skill-author loop (Cloud Claude Opus; rewrites code on failure)
-  evt.attempt.failure → on-streak count=1 → high-skill-author
-  → writes new ~/skills/<name>/{SKILL.md, skill.py} or amends a subtree
+HIGH — Cloud Claude, NOT in CONTINUOUS_SERVICES (~/agents/high-*)
+  spawned by low-ingest on triggers from contracts/routes.yaml
+  high-planner       : experiment start / 3× ctl.plan.rejected / manual replan
+  high-postmortem    : every ctl.trial.stop → summary + proposal + diff
+  high-skill-author  : evt.attempt.failure ×5 → BT subtree in proposed/
+                       OR new skill under ~/skills/<name>/
 ```
 
 The BT planner **never** calls a blocking `pick_block` / `arm_move_to_xyz`
-skill. The legacy subtrees that did are quarantined under
+skill in production. The legacy subtrees that did are quarantined under
 `learning-harness/subtrees/_legacy/`. The canonical trial subtree
-(`subtrees/trial-loop.json`) just emits `ctl.task.set` and `bus_wait`s on
-`ctl.task.complete`.
+(`subtrees/trial-loop.json`) just emits `ctl.task.set` and `bus_wait`s
+on `ctl.task.complete`.
 
 ## Run the autonomous loop end-to-end
 
@@ -133,8 +145,22 @@ redis-cli publish ctl.agent.high-skill-author.invoke '{
 The author parses the live inventory of available primitives
 (`~/skills/*/SKILL.md`, `~/agents/*/AGENT.md`, `~/innate-os/skills/*.py`
 docstrings) plus the most recent trial dir + harness logs in
-`runs/_logs/`, then calls Claude via the local shim. Output written to
-`subtrees/<name>.json` or `~/skills/<name>/{SKILL.md,skill.py}`.
+`runs/_logs/`, then calls Claude via the local shim. Output is written
+under enforcement of these guard-rails (each violation emits
+`evt.log skill.authored.failed` and writes nothing):
+
+- New BT subtrees land in `learning-harness/proposed/<name>.json`
+  (NOT `subtrees/`). Promoting a proposed tree into `subtrees/` is a
+  human decision; nothing is auto-applied.
+- `<name>` must match `[a-z][a-z0-9_-]{2,47}`.
+- Canonical names (`root`, `smoke-root`, `observe-once`, `trial-loop`,
+  `janitor`, `harvest`, `per_attempt`, `per_attempt_v2`,
+  `per_attempt_v3`, `pick_and_place_loop`) cannot be overwritten.
+- BT JSONs are schema-validated against `contracts/bt.schema.json`
+  before write.
+- New skills must use a fresh `~/skills/<name>/`. Revisions go to
+  `~/skills/<name>/versions/v<NNN>/`, never clobbering the canonical
+  `skill.py` / `SKILL.md`.
 
 ### 4. Validate end-to-end
 
@@ -173,6 +199,13 @@ pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
 - `arm_move_to_xyz` (autonomously authored harness wrapper) dispatches via
   `/ik_delta` + `/mars/arm/goto_js_v2`; the actual call path needs validation
   on the live arm. Joint motion has been intermittent during testing.
+- `mid-skill-tester` is still a stub (the `run <plan>` mode publishes
+  `ctl.trial.start` then immediately `ctl.trial.stop {outcome:"skipped",
+  reason:"phase_a_stub"}`). Phase B routes `act.cmd` from the inner attempt
+  loop.
+- Every skill has a `SUCCESS.md` (see `~/skills/SUCCESS_TEMPLATE.md`) but
+  many are first-draft stubs marked **STUB**; fill in the validators when
+  the skill is exercised end-to-end.
 
 ## Layout
 

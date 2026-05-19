@@ -1,0 +1,87 @@
+# config.yaml — openevolve config for the per-task prompt refinement project.
+#
+# This OE project runs ONCE PER OPERATOR PROMPT (cloned by the
+# ~/skills/prompt_refine wrapper into a throwaway directory). Iteration
+# count is intentionally tiny — this is per-task overhead on the critical
+# path between "operator speaks" and "BT executes".
+
+max_iterations: 2
+checkpoint_interval: 2
+random_seed: 1
+log_level: "INFO"
+
+# We evolve a small markdown document; diff-based edits are fine.
+diff_based_evolution: true
+max_code_length: 8000
+
+early_stopping_patience: null
+early_stopping_metric: "combined_score"
+
+llm:
+  # Local Claude CLI shim — same endpoint the rest of the harness uses.
+  api_base: "http://127.0.0.1:11435/v1"
+  api_key: "claude-cli-shim"
+
+  models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  evaluator_models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  temperature: 0.4
+  top_p: 0.9
+  max_tokens: 3000
+  timeout: 120
+  retries: 1
+  retry_delay: 2
+
+prompt:
+  system_message: |
+    You are refining a verbal task prompt into a structured plan for a
+    robot behavior-tree planner. The seed document contains a "## Raw prompt"
+    line already filled in with the operator's verbatim words. Your job is
+    to fill in the remaining sections so the planner has more context than
+    the raw string.
+
+    REQUIRED SECTIONS (keep all six, in this order):
+      ## Raw prompt          (already filled — DO NOT change)
+      ## Refined goal        (one sentence, robot-actionable)
+      ## Subgoals            (3-5 ordered steps)
+      ## Success criteria    (machine-checkable predicates, name the verifying tool/channel)
+      ## Likely failure modes (3-5 modes with one-line recovery hints)
+      ## Tool plan           (per step: tool, inputs, expected output channel)
+
+    TOOL VOCABULARY — use ONLY these names in the "## Tool plan" section:
+      arm_move_to_xyz, base_explore, sampling_controller, inspect_scene,
+      observe, reset, task_supervisor, goal_router, perception_bridge,
+      seg_localize_track_node
+
+    HARD CONSTRAINTS:
+      * Total document length 200..3000 characters (be compact).
+      * No remaining angle-bracket <placeholders>.
+      * Every "## Tool plan" bullet must mention at least one vocabulary tool.
+
+  evaluator_system_message: |
+    You are reviewing a refined task plan for completeness, specificity,
+    and tool-vocabulary discipline. Score along the supplied rubric. Be strict.
+
+  num_top_programs: 1
+  num_diverse_programs: 0
+  use_template_stochasticity: false
+  include_artifacts: true
+
+database:
+  population_size: 6
+  archive_size: 3
+  num_islands: 1
+  elite_selection_ratio: 0.3
+  exploitation_ratio: 0.8
+  in_memory: true
+  log_prompts: false
+
+evaluator:
+  timeout: 30
+  parallel_evaluations: 1
+  cascade_thresholds: []

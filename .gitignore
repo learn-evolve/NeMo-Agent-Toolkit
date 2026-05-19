@@ -32,6 +32,14 @@ state/agents/*.pid
 state/agents/*.log
 state/agents/**/*.pid
 state/agents/**/*.log
+# arm exploration runtime — checkpoints, candidate logs, etc. The seed
+# trajectories under standard_trajectories/ ARE tracked; this excludes
+# the runtime-mutable streams.
+state/arm_explore/candidates.jsonl
+state/arm_explore/best.json
+state/arm_explore/*.log
+# Redis dump (snapshot the container writes on shutdown)
+state/dump.rdb
 
 # --- datasets (large training artifacts; pushed to HF, not git) ---
 datasets/yolo-queue/
@@ -41,6 +49,7 @@ datasets/yolo-*/images/
 datasets/yolo-*/labels/
 datasets/grasp-*/
 datasets/lerobot-*/
+datasets/
 
 # --- python ---
 __pycache__/

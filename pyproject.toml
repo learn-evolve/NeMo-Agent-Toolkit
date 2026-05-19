@@ -18,7 +18,9 @@ dependencies = [
     "h5py>=3.10",
     "pyyaml>=6.0",
     "pydantic>=2.0",
-    "numpy>=1.24",
+    # Capped below 2.0 because opencv-python<4.10 wheels are built against
+    # the NumPy 1.x ABI; with numpy>=2 `import cv2` fails at runtime.
+    "numpy>=1.24,<2",
     # Behavior tree engine — used by bt-runner and any orchestration tree
     # authored under ~/.learning-harness/learning-harness/. Pure Python,
     # no ROS dep. py_trees_ros is intentionally NOT pinned here — add it

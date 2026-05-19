@@ -911,6 +911,13 @@ def _compile_node(spec: dict, ctx: TickCtx) -> py_trees.behaviour.Behaviour:
         )
     if t == "parallel":
         policy_str = spec.get("policy", "success_on_all")
+        # Accept the short aliases "any" / "all" alongside the canonical
+        # success_on_one / success_on_all names. LLM authors and human
+        # editors both reach for the short form.
+        if policy_str == "any":
+            policy_str = "success_on_one"
+        elif policy_str == "all":
+            policy_str = "success_on_all"
         policy = (pt_common.ParallelPolicy.SuccessOnOne()
                   if policy_str == "success_on_one"
                   else pt_common.ParallelPolicy.SuccessOnAll())

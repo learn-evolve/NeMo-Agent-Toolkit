@@ -34,17 +34,39 @@ is_running() {
   docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^${CONTAINER_NAME}\$"
 }
 
+host_ping() {
+  have redis-cli || return 1
+  redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1
+}
+
 case "${1:-}" in
   up)
     if is_running; then
       ok "redis already running (no-op)"
+    elif host_ping; then
+      ok "redis already reachable on 127.0.0.1:6379 (no-op)"
     else
-      dc up -d
+      # Retry on transient errors (dockerd warming up, DNS not yet resolvable,
+      # snapshotter still loading). The image must already be in the local
+      # cache for the offline retries to actually launch the container.
+      attempts="${HARNESS_REDIS_UP_RETRIES:-6}"
+      delay="${HARNESS_REDIS_UP_DELAY:-5}"
+      i=1
+      while [ "$i" -le "$attempts" ]; do
+        if dc up -d 2>&1; then
+          break
+        fi
+        warn "redis up: attempt $i/$attempts failed; retrying in ${delay}s"
+        sleep "$delay"
+        i=$((i + 1))
+      done
     fi
     ;;
   down)
     if is_running; then
       dc down
+    elif host_ping; then
+      warn "redis reachable on 127.0.0.1:6379 but not managed by docker (leaving it running)"
     else
       warn "redis container not running (no-op)"
     fi
@@ -54,13 +76,18 @@ case "${1:-}" in
       ok "redis container running"
       docker exec "$CONTAINER_NAME" redis-cli ping 2>/dev/null \
         || warn "container up but PING failed"
+    elif host_ping; then
+      ok "redis reachable on 127.0.0.1:6379"
     else
       warn "redis container not running (try: harness redis up)"
     fi
     ;;
   ping)
-    is_running || die "redis container not running"
-    docker exec "$CONTAINER_NAME" redis-cli ping
+    if is_running; then
+      docker exec "$CONTAINER_NAME" redis-cli ping
+    else
+      redis-cli -h 127.0.0.1 -p 6379 ping
+    fi
     ;;
   shell)
     is_running || die "redis container not running"

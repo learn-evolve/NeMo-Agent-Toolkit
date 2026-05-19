@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "tree_id": "subtree/trial-loop/v4-event-driven",
-  "description": "Trial loop for the continuous-planner architecture. Each iteration opens a pick_and_place_loop trial, runs one full pick-and-place cycle across all colors, then closes the trial. The pick-and-place subtree signals the continuous services and waits on ctl.task.complete events; it does not call blocking arm/perception motion leaves. Wrapped in retry(n=3): three trials per run before the outer parallel can terminate.",
+  "tree_id": "subtree/trial-loop/v6-explore-first",
+  "description": "Trial loop wrapping the per-attempt explore-first subtree. Each trial iteration opens a trial, runs up to 8 per-attempt cycles. v2 of per_attempt explores immediately, refines via prompt_refine (OE seed 1), synthesizes via plan_synth (OE seed 2 fed by explore telemetry), executes, inspect_scenes, waits on high-postmortem's evt.postmortem.complete, then bus_waits on ctl.voice.feedback (silence=retry, next/success/abandon=exit). After the inner cycle exits, closes the trial. Wrapped in retry(n=3): three trials per run before the outer parallel can terminate.",
   "root": {
     "type": "retry",
     "name": "trial-loop-retry",
@@ -12,20 +12,28 @@
       "children": [
         {"type": "bus_emit", "name": "trial-start", "channel": "ctl.trial.start",
          "payload": {"exp_id": "bt-default",
-                     "skill": "pick_and_place_loop",
-                     "skill_version": "subtree/pick_and_place_loop/v1",
+                     "skill": "per_attempt",
+                     "skill_version": "subtree/per_attempt/v2",
                      "conditions": {"source": "trial-loop",
-                                    "tree": "trial-loop/v4-event-driven"},
-                     "timeout_s": 720}},
+                                    "tree": "trial-loop/v6-explore-first"},
+                     "timeout_s": 900}},
         {"type": "bus_emit", "name": "trial-go", "channel": "ctl.trial.go",
          "payload": {"source": "trial-loop"}},
-        {"type": "subtree", "name": "pick-and-place", "path": "pick_and_place_loop.json"},
+        {"type": "retry",
+         "name": "per-attempt-cycle-cap",
+         "n": 8,
+         "child": {
+           "type": "subtree",
+           "name": "per-attempt",
+           "path": "per_attempt_v2.json"
+         }},
         {"type": "bus_emit", "name": "trial-stop", "channel": "ctl.trial.stop",
          "payload": {"source": "trial-loop",
                      "outcome": "success",
-                     "reason": "pick_and_place_loop_finished"}},
+                     "reason": "per_attempt_cycle_capped_or_operator_exit"}},
         {"type": "bus_emit", "name": "episode-close-req", "channel": "evt.log",
          "payload": {"tier": "low", "agent": "trial-loop", "event": "trial.iter.end",
+                     "level": "info",
                      "data": {"result": "ok"}}}
       ]
     }

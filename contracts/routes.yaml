@@ -52,6 +52,37 @@ routes:
     - log-stream
     - mid-corrector:buffer
 
+  "ctl.voice.*":
+    - log-stream
+
+  "evt.voice.*":
+    - log-stream
+
+  "ctl.skill.systems_check.start":
+    - log-stream
+    - systems_check
+
+  "ctl.skill.come_here.start":
+    - log-stream
+    - come_here
+
+  "ctl.skill.follow_me.start":
+    - log-stream
+    - follow_me
+
+  "ctl.demo.start":
+    - log-stream
+    - watch_human_demo
+
+  "ctl.demo.done":
+    - log-stream
+
+  "ctl.demo.feedback":
+    - log-stream
+
+  "evt.demo.*":
+    - log-stream
+
   "ctl.goal.override":
     - log-stream
 
@@ -115,3 +146,7 @@ targets:
   high-planner:      { kind: agent, name: high-planner,      mode: subprocess }
   high-postmortem:   { kind: agent, name: high-postmortem,   mode: subprocess }
   high-skill-author: { kind: agent, name: high-skill-author, mode: subprocess }
+  systems_check:     { kind: skill, name: systems_check,     mode: subprocess_once }
+  come_here:         { kind: skill, name: come_here,         mode: subprocess_once }
+  follow_me:         { kind: skill, name: follow_me,         mode: subprocess_once }
+  watch_human_demo:  { kind: skill, name: watch_human_demo,  mode: subprocess_once }

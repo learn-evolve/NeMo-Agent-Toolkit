@@ -273,6 +273,171 @@ channels:
     payload: { trial_id: str, attempt: int, reason: str }
     purpose: One attempt within a trial failed. Streak triggers high-skill-author.
 
+  - name: evt.postmortem.complete
+    direction: bus→bus
+    payload:
+      ts: float
+      trial_id: str?
+      exp_id: str?
+      trace_id: str?
+      trial_dir: str?
+      artifacts:
+        summary_md: bool          # true iff summary.md was written
+        proposal_md: bool         # true iff proposal.md was written
+        proposal_diff: bool       # true iff proposal.diff was written
+        proposed_tree_json: bool? # optional — propose_tree_edit also fired
+      latency_s: float?
+      model: str?
+    purpose: |
+      Emitted by high-postmortem after summary.md / proposal.md /
+      proposal.diff have been written to the trial dir. per_attempt_v2
+      (subtrees/per_attempt_v2.json) blocks on this channel via bus_wait
+      so the post-mortem analyst gets to finish before the operator is
+      asked for ctl.voice.feedback. episode-close may also stop polling
+      for sidecar files when this fires.
+
+  # ──────────── Plan synthesis (per_attempt_v2) ────────────
+  - name: ctl.task.refined
+    direction: bot→bus
+    payload:
+      ts: float
+      raw: str                  # operator's verbatim ctl.voice.task.prompt
+      refined_plan: str         # full best_program.md from prompt_refine
+      demo_id: "str?"
+      invocation_id: "str?"
+      metrics: "object?"
+    purpose: |
+      Output of OE seed-1 (~/skills/prompt_refine). per_attempt_v2's
+      plan_synth leaf subscribes to this channel to learn the refined
+      operator task before invoking OE seed-2.
+
+  - name: ctl.task.plan
+    direction: bot→bus
+    payload:
+      ts: float
+      invocation_id: str
+      raw: str?                 # operator's verbatim prompt (passthrough)
+      refined: str?             # refined plan body from ctl.task.refined
+      plan_text: str            # full markdown body from OE seed-2 best program
+      resolved_prompt: str      # one imperative line extracted from plan_text
+      hints: object             # parsed YAML/JSON hints block (color/shape/...)
+      telemetry_summary: object # window_s + per-channel counts
+      degraded: bool
+      degraded_reason: "str?"
+    purpose: |
+      Output of OE seed-2 (~/skills/plan_synth). per_attempt_v2 publishes
+      this after fusing the refined prompt with explore telemetry. The
+      same skill also republishes a normalized ctl.task.set for the
+      continuous planner; ctl.task.plan is the richer record (used by
+      log-stream and downstream consumers that want the full plan body).
+
+  # ──────────── Voice interaction (operator → harness) ────────────
+  # Produced by the brain_client STT path (or any operator tooling) and
+  # consumed by bt-runner (bus_wait), task_supervisor, base_explore, and
+  # narrator. The protocol is three channels with a fixed verb vocabulary so
+  # the BT can author wait+timeout patterns against known intents.
+  - name: ctl.voice.command
+    direction: operator→bus
+    payload:
+      ts: float
+      action: str           # see vocabulary below
+      meta: { source: "str?", confidence: "float?" }
+    purpose: |
+      Verbal control verb spoken by the operator. brain_client's STT path is
+      expected to debounce the wake word "hey bot" and emit the action that
+      followed it on this channel.
+
+      Fixed verb vocabulary:
+        wake             — "hey bot" with nothing after it; conversation opener
+                            only, NO motion change. narrator may speak a brief
+                            ack ("yeah?") but the BT stays on its current task.
+        pause            — halt motion now (lease base_explore off, cancel
+                            ctl.goal.override). Resume restores.
+        stop             — cancel the current task (publish ctl.trial.stop).
+        stop_and_replan  — cancel + clear the task slate so the next
+                            ctl.voice.task starts fresh. Equivalent to stop
+                            followed by abandon.
+        resume           — un-pause and continue.
+        replan           — back up and try a different approach to the same
+                            task (do not clear the task slate).
+        status           — speak a one-line summary of what the bot is doing.
+        systems_check    — invoke the systems_check skill (self-diagnose).
+        come_here        — invoke the come_here skill.
+        follow_me        — invoke the follow_me skill.
+        watch_me         — invoke watch_human_demo (start demo recording).
+        demo_done        — end the current watch_human_demo recording window.
+
+  - name: ctl.voice.task
+    direction: operator→bus
+    payload:
+      ts: float
+      prompt: str           # free-form task: "find a yellow block", "stack the cubes"
+      meta: { source: "str?", confidence: "float?" }
+    purpose: Verbal task specification. Replaces or augments ctl.task.set. task_supervisor mirrors this onto ctl.task.set so existing consumers don't change.
+
+  - name: ctl.voice.feedback
+    direction: operator→bus
+    payload:
+      ts: float
+      verdict: str          # one of: retry | next | success | abandon | adjust
+      detail: "str?"        # free-form, e.g. "try a little to the left"
+      meta: { source: "str?" }
+    purpose: Post-attempt feedback. Emitted after inspect_scene speaks the result and the BT enters a bus_wait. If no feedback arrives within timeout_ticks, the BT defaults to verdict=retry (the per-attempt loop assumes the operator's silence = "keep trying").
+
+  # ──────────── Prompt refinement (prompt_refine skill / oe-skills) ───────
+  #
+  # Implements the "Prompt refinement via oe-skills" convention from
+  # docs/CONVENTIONS.md. Every raw verbal task prompt is expanded into a
+  # structured plan by the prompt_refine skill before the BT executes it.
+  - name: ctl.task.refined
+    direction: bot→bus
+    payload:
+      ts: float
+      raw: str                  # operator's verbatim prompt
+      refined_plan: str         # full best_program.md content (markdown)
+      refined_goal: "str?"      # first non-empty line under "## Refined goal"
+      demo_id: "str?"           # correlation id when invoked by watch_human_demo
+      invocation_id: "str?"     # per-invocation id used for the OE project clone
+      metrics: "object?"        # best_program_info.json metrics block (if OE ran)
+      degraded: "bool?"         # true when OE failed and raw was echoed as plan
+    purpose: |
+      Structured plan derived from a raw ctl.voice.task prompt via the
+      prompt_refine skill (which clones oe-skills/task_prompt_refine and
+      runs `harness oe run --iterations 2`). The BT planner consumes
+      refined_plan instead of the raw operator string. Published once per
+      invocation; degraded=true means the raw prompt was echoed because OE
+      or the Claude shim was unavailable.
+
+  # ──────────── Demonstration capture (watch_human_demo skill) ────────────
+  - name: ctl.demo.start
+    direction: operator→bus
+    payload: { ts: float, demo_id: "str?", meta: { source: "str?" } }
+    purpose: Operator said "hey bot watch me". watch_human_demo begins recording all perception streams + operator voice until ctl.demo.done or timeout.
+
+  - name: ctl.demo.done
+    direction: operator→bus
+    payload: { ts: float, demo_id: "str?", meta: { source: "str?" } }
+    purpose: Operator said "hey bot I'm done" or similar end-of-demo cue. watch_human_demo stops recording and proceeds to VLM analysis + OE refinement.
+
+  - name: evt.demo.phase
+    direction: bot→bus
+    payload:
+      ts: float
+      demo_id: str
+      phase: str            # one of: recording | analyzing | refining | executing | feedback | done
+      level: "str?"         # info | warn | error (for narrator priority)
+      data: "object?"       # phase-specific details
+    purpose: Watch-human-demo phase transitions. Narrator picks these up to talk through the bot's thinking out loud.
+
+  - name: ctl.demo.feedback
+    direction: operator→bus
+    payload:
+      ts: float
+      demo_id: str
+      text: str             # raw operator interjection during execution
+      meta: { source: "str?" }
+    purpose: Operator over-talk during execution phase. Queued by watch_human_demo and appended as additional context for the next OpenEvolve iteration.
+
   # ──────────── Swarm (cross-bot, optional) ────────────
   - name: swarm.narration.text
     direction: bot↔bot

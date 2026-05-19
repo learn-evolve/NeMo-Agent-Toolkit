@@ -22,25 +22,50 @@ AGENTS_STATE="$HARNESS_STATE/agents"
 LOGS_DIR="$HARNESS_ROOT/state/logs/stack"
 
 # Innate-os agents the launcher can supervise. Order = startup order.
-INNATE_AGENTS=(harness_agent role_agent)
+# Entries here must have a matching .py at $INNATE_OS_DIR/agents/<name>.py —
+# otherwise `_agents_up` skips them with a "no entrypoint" warning on every
+# boot. Add stubs there or `harness agents-share new <name>` before listing.
+INNATE_AGENTS=()
 # Optional agents (not auto-started by `harness up`, but addressable via `harness agents`).
 OPTIONAL_AGENTS=(watcher_agent voice_agent feedback_daemon frame_cal)
 ALL_AGENTS=("${INNATE_AGENTS[@]}" "${OPTIONAL_AGENTS[@]}")
 
-# Continuous-planner services. These are the LONG-RUNNING perception/control
-# nodes the BT planner *signals* (via ctl.task.set, ctl.goal.override) rather
-# than calling as blocking skills. Bringing them up in this order ensures
-# goal_router (the bus↔/arm_goal+/task/prompt bridge) is alive before the
-# others publish overrides.
+# Continuous services — `harness up` brings EVERYTHING in this list up in order.
+#
+# Three tiers (per CLAUDE.md: LOW skills / MID corrector+tester / HIGH on-demand):
+#   LOW  : long-running skills under ~/skills/ that subscribe to the bus + ROS
+#   MID  : long-running ~/agents/ that propose corrections + walk plans
+#   HIGH : NOT in this list — `high-planner`, `high-postmortem`, and
+#          `high-skill-author` are spawned on demand by low-ingest from
+#          contracts/routes.yaml triggers (experiment start, ctl.trial.stop,
+#          evt.attempt.failure streaks). They never run continuously.
+#
+# One-shot skills (observe, reset, boot_announce, arm_move_to_xyz, pick_block,
+# inspect_scene, launch_arm_stack, systems_check, online-planner, plan_synth,
+# prompt_refine, stuck_recovery, low-executor, come_here, follow_me,
+# watch_human_demo, bag-recorder, episode-close, log-stream, data-harvester,
+# vlm-labeler, arm_health) are intentionally NOT here — they are invoked
+# as BT leaves or wired into the trial lifecycle by low-ingest.
 #
 # Each entry: "<name>:<launch-cmd>". Spaces in the cmd are OK.
 CONTINUOUS_SERVICES=(
-  # ── sysmon — runs FIRST so it can resurrect anything else that dies ──
+  # ─── LOW tier: bus + supervision ──────────────────────────────────────
+  # sysmon must come FIRST so it can resurrect anything else that dies.
   "sysmon:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/sysmon/skill.py"
-  # low-ingest owns Redis fan-out. It is a supervised service, not a BT leaf,
-  # so tree termination cannot accidentally kill the bus router.
+  # low-ingest owns Redis fan-out. Supervised, not a BT leaf, so tree
+  # termination cannot accidentally kill the bus router.
   "low-ingest:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/low-ingest/skill.py start"
-  # ── innate suite — robot drivers + perception + arm planner + cloud ─
+
+  # ─── LOW tier: voice in/out ──────────────────────────────────────────
+  # voice_router (STT → bus) MUST be alive before bt-runner waits for the
+  # first verbal task.
+  "voice_router:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/voice_router/skill.py"
+  # narrator (bus → /brain/tts). HARNESS_NARRATOR_QUIET=1 silences audio
+  # without changing the rest of the pipeline. Default is AUDIO ON; the
+  # `harness start --quiet` flag exports HARNESS_NARRATOR_QUIET=1.
+  "narrator:python3 $HOME/skills/narrator/skill.py"
+
+  # ─── LOW tier: innate suite (ROS) ────────────────────────────────────
   # One launch covers everything ROS-side the harness needs:
   #   robot_state_publisher, bringup_core, lidar, main_camera, stereo_depth,
   #   arm_core, seg_localize_track, task_filter_node, sampling_controller,
@@ -51,24 +76,44 @@ CONTINUOUS_SERVICES=(
   #   ros2 launch maurice_bringup maurice_bringup.launch.py \
   #     task_prompt:='find a red cup' with_yolo:=true with_cloud:=false
   "maurice_bringup:ros2 launch maurice_bringup maurice_bringup.launch.py"
-  # ── harness continuous-planner tier ──────────────────────────────────
-  # These are PYTHON skills (not ROS nodes). They subscribe to the Redis
-  # bus and publish ctl.goal.override / ctl.task.* / etc — they never
-  # spawn or own the long-running ROS infrastructure above.
+
+  # ─── LOW tier: harness continuous planner ────────────────────────────
+  # PYTHON skills (not ROS nodes). Subscribe to the Redis bus and publish
+  # ctl.goal.override / ctl.task.* etc — they never spawn or own the
+  # long-running ROS infrastructure above.
   "goal_router:python3 $HOME/skills/goal_router/skill.py"
   "task_supervisor:python3 $HOME/skills/task_supervisor/skill.py"
   "base_explore:python3 $HOME/skills/base_explore/skill.py"
   "vlm_depth_guide:python3 $HOME/skills/vlm_depth_guide/skill.py"
-  # narrator — speaks bus events on /brain/tts. HARNESS_NARRATOR_QUIET=1
-  # silences audio without changing the rest of the pipeline. Default is
-  # AUDIO ON; the harness `--quiet` flag exports HARNESS_NARRATOR_QUIET=1.
-  "narrator:python3 $HOME/skills/narrator/skill.py"
-  # Cloud-side ROS nodes (perception_bridge, innate_logger, innate_uninavid,
-  # innate_training_node, brain_client) are now part of maurice_bringup.launch.py
-  # under with_cloud:=true (default). To run without the cloud bridges:
-  #   ros2 launch maurice_bringup maurice_bringup.launch.py with_cloud:=false
+  # look_around_inspector bridges the arm controller's LOOK_AROUND state
+  # to the inspect_scene VLM critic. Bus-only — no ROS dependency.
+  # Debounced so re-emits during a still-running call are no-ops.
+  "look_around_inspector:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/look_around_inspector/skill.py"
+  # bt_refine_bridge closes the test → trial → postmortem → bt-author
+  # loop. Subscribes to evt.postmortem.complete; when proposal.diff is
+  # non-empty, fires ctl.bt-author.request and saves the patched tree
+  # under learning-harness/proposed/. Never auto-promotes.
+  "bt_refine_bridge:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt_refine_bridge/skill.py serve"
+
+  # ─── MID tier: corrector + tester (both `serve` mode) ────────────────
+  # mid-corrector (Haiku): rolling 2 Hz proposer on obs.proprio +
+  # ctl.trial.result + evt.log — publishes ctl.plan.amend when warranted.
+  # `serve` subscribes to the relevant channels; forced-tool-use for
+  # structured output (propose_amend or skip_tick). Never blocks LOW.
+  "mid-corrector:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-corrector/agent.py serve"
+  # mid-skill-tester (stub today): trial executor. `serve` subscribes to
+  # ctl.agent.mid-skill-tester.invoke (fired by low-ingest on
+  # ctl.trial.result) and aggregates per-skill outcomes.
+  "mid-skill-tester:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-skill-tester/agent.py serve"
+
+  # ─── LOW tier: BT engine + author responder ──────────────────────────
+  # bt-author runs BEFORE bt-runner so the first patch-proposal request
+  # from a postmortem finds a listener (Redis pubsub has no buffer; a late
+  # subscriber misses the message). v1 = deterministic no-op stub; v2
+  # wires Claude (Haiku for low-cost edits, Opus for structural rewrites).
+  "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
   # bt-runner — top-level orchestrator. Loads root.json (which references
-  # trial-loop → pick_and_place_loop) and ticks it forever. This is the
+  # trial-loop → per_attempt_v2) and ticks it forever. This is the
   # "high-level task" of putting away all the blocks.
   "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.json --max-ticks 5000000 --tick-hz 10 --trace"
 )
@@ -193,6 +238,37 @@ _foxglove_is_running() {
   [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
 }
 
+# claude-shim: local OpenAI-compatible HTTP server that fronts the Claude CLI.
+# Required by vlm_depth_guide and any skill that POSTs to claude-shim's
+# /v1/chat/completions endpoint (default http://127.0.0.1:11435). Brought up
+# alongside redis so VLM-calling continuous services find it ready.
+_claude_shim_up() {
+  bash "$LIB_DIR/claude_shim.sh" up || return 1
+  local pf="$AGENTS_STATE/claude-shim.pid"
+  _stack_set claude_shim up "pid=$(cat "$pf" 2>/dev/null)"
+}
+
+_claude_shim_down() {
+  bash "$LIB_DIR/claude_shim.sh" down || true
+  _stack_set claude_shim down
+}
+
+_claude_shim_is_running() {
+  local pf="$AGENTS_STATE/claude-shim.pid"
+  [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
+}
+
+# Validate ROS 2 is sourced. Warns (not fatal) so --no-ros installs still work.
+_ros_validate() {
+  if have ros2; then
+    ok "ros2: on PATH ($(command -v ros2))"
+    return 0
+  fi
+  warn "ros2: not on PATH — ROS-based continuous services (maurice_bringup) will skip"
+  warn "       fix: source /opt/ros/humble/setup.bash && source $HARNESS_ROOT/env.sh"
+  return 1
+}
+
 # ---- continuous-planner services ------------------------------------------
 #
 # Each service is launched detached with output teed to a per-service log file.
@@ -252,17 +328,26 @@ _continuous_start() {
   info "continuous $name: starting"
   # nohup + setsid keeps the child alive after we return.
   ( setsid bash -c "$cmd" >>"$lf" 2>&1 < /dev/null & echo $! > "$pf" )
-  sleep 0.4
-  if _continuous_is_running "$name"; then
-    _stack_set "continuous.$name" up "pid=$(cat "$pf")"
-    ok "continuous $name: up (pid=$(cat "$pf"))"
-    return 0
-  else
-    _stack_set "continuous.$name" failed
-    err "continuous $name: failed to start — see $lf"
-    rm -f "$pf"
-    return 1
-  fi
+  # Startup probe: wait up to CONTINUOUS_STARTUP_PROBE_S seconds, rechecking
+  # every 0.5s, before declaring success. Many skills connect to Redis on
+  # startup; if Redis is down they exit FATAL within 1–5s. A short fixed
+  # sleep (the old 0.4s) lets those zombies slip past as "up" and lie to
+  # `harness up: complete`. The probe makes the result honest.
+  local probe="${CONTINUOUS_STARTUP_PROBE_S:-4}"
+  local waited=0
+  while [ "$waited" -lt "$probe" ]; do
+    sleep 0.5
+    waited=$((waited + 1))
+    if ! _continuous_is_running "$name"; then
+      _stack_set "continuous.$name" failed
+      err "continuous $name: died ${waited}.5s after launch — see $lf"
+      rm -f "$pf"
+      return 1
+    fi
+  done
+  _stack_set "continuous.$name" up "pid=$(cat "$pf")"
+  ok "continuous $name: up (pid=$(cat "$pf"))"
+  return 0
 }
 
 _continuous_stop() {
@@ -276,8 +361,9 @@ _continuous_stop() {
   local pid; pid=$(cat "$pf")
   info "continuous $name: stopping (pid=$pid)"
   if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
+    kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
     sleep 1
+    kill -0 "$pid" 2>/dev/null && kill -9 -- "-$pid" 2>/dev/null || true
     kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
   fi
   rm -f "$pf"
@@ -397,9 +483,9 @@ harness up [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<componen
     <component>     bring up only one of:
                       redis | obs_bridge | foxglove | continuous | agents | <name>
                     where <name> is an agent name OR a continuous service
-                    (sysmon, low-ingest, maurice_bringup, goal_router,
-                    task_supervisor, base_explore, vlm_depth_guide,
-                    narrator, bt-runner).
+                    (sysmon, low-ingest, voice_router, maurice_bringup,
+                    goal_router, task_supervisor, base_explore,
+                    vlm_depth_guide, narrator, bt-author, bt-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
   (redis) are checked; their failure is reported but does not abort up for the
@@ -408,11 +494,12 @@ EOF
 }
 
 cmd_up() {
-  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 only=""
+  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_claude_shim=0 only=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-ros)        no_ros=1; shift ;;
       --no-foxglove)   no_foxglove=1; shift ;;
+      --no-claude-shim) no_claude_shim=1; shift ;;
       --no-agents)     no_agents=1; shift ;;
       --no-continuous) no_continuous=1; shift ;;
       -h|--help)       cmd_up_usage; return 0 ;;
@@ -427,6 +514,7 @@ cmd_up() {
       redis)      _redis_up      || true; return 0 ;;
       obs_bridge) _obs_bridge_up || true; return 0 ;;
       foxglove)   _foxglove_up   || true; return 0 ;;
+      claude-shim|claude_shim) _claude_shim_up || true; return 0 ;;
       continuous) _continuous_up || true; return 0 ;;
       agents)     _agents_up     || true; return 0 ;;
       *)
@@ -447,6 +535,30 @@ cmd_up() {
 
   info "harness up: bringing stack up in dependency order"
   _redis_up  || warn "redis up failed — continuing"
+
+  # Wait for redis to actually accept connections before launching skills that
+  # depend on it. Without this gate the python skills fire before the Redis
+  # container's PING is answered, FATAL-out on ConnectionError, and die
+  # within seconds — leaving `harness up: complete` to lie about success.
+  # Default 90s: on cold boot dockerd may still be loading containers and the
+  # network/DNS may take 30-60s to settle, even with After=docker.service.
+  if [ "$no_continuous" = 0 ]; then
+    local _r_wait="${HARNESS_REDIS_WAIT_S:-90}"
+    local _r_elapsed=0
+    info "redis: waiting up to ${_r_wait}s for ping"
+    while [ "$_r_elapsed" -lt "$_r_wait" ]; do
+      if redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1; then
+        ok "redis: ping ok after ${_r_elapsed}s"
+        break
+      fi
+      sleep 1
+      _r_elapsed=$((_r_elapsed + 1))
+    done
+    if [ "$_r_elapsed" -ge "$_r_wait" ]; then
+      warn "redis: never pinged — continuous services will likely die FATAL on startup"
+    fi
+  fi
+
   # obs_bridge is now launched by maurice_bringup.launch.py (continuous
   # service "maurice_bringup") so the dedicated _obs_bridge_up call would
   # double-launch the node. The helper is kept so `harness up obs_bridge`
@@ -457,6 +569,15 @@ cmd_up() {
   else
     info "obs_bridge: skipped (--no-ros)"
     _stack_set obs_bridge skipped "--no-ros"
+  fi
+  if [ "$no_claude_shim" = 0 ]; then
+    _claude_shim_up || warn "claude-shim up failed — VLM-calling skills (vlm_depth_guide, vlm-labeler) will degrade"
+  else
+    info "claude-shim: skipped (--no-claude-shim)"
+    _stack_set claude_shim skipped "--no-claude-shim"
+  fi
+  if [ "$no_ros" = 0 ]; then
+    _ros_validate || true
   fi
   if [ "$no_ros" = 0 ] && [ "$no_foxglove" = 0 ]; then
     _foxglove_up || warn "foxglove up failed — continuing"
@@ -509,6 +630,7 @@ cmd_down() {
       redis)      _redis_down;      return 0 ;;
       obs_bridge) _obs_bridge_down; return 0 ;;
       foxglove)   _foxglove_down;   return 0 ;;
+      claude-shim|claude_shim) _claude_shim_down; return 0 ;;
       continuous) _continuous_down; return 0 ;;
       agents)     _agents_down;     return 0 ;;
       *)
@@ -528,6 +650,7 @@ cmd_down() {
   _agents_down
   _continuous_down
   _foxglove_down
+  _claude_shim_down
   _obs_bridge_down
   _redis_down
   ok "harness down: complete"
@@ -542,6 +665,8 @@ _component_state() {
     redis)
       if have docker && docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^harness-redis$'; then
         echo -e "up\tharness-redis"
+      elif have redis-cli && redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1; then
+        echo -e "up\t127.0.0.1:6379"
       else
         echo -e "not running\t-"
       fi
@@ -556,6 +681,14 @@ _component_state() {
       ;;
     foxglove)
       local pf="$AGENTS_STATE/foxglove.pid"
+      if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
+        echo -e "up\t$(cat "$pf")"
+      else
+        echo -e "not running\t-"
+      fi
+      ;;
+    claude_shim)
+      local pf="$AGENTS_STATE/claude-shim.pid"
       if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
         echo -e "up\t$(cat "$pf")"
       else
@@ -587,7 +720,7 @@ _component_state() {
 cmd_status() {
   printf '%-30s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
   printf '%-30s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
-  local rows=(redis obs_bridge foxglove)
+  local rows=(redis obs_bridge foxglove claude_shim)
   while IFS= read -r n; do rows+=("continuous.$n"); done < <(_continuous_names)
   for a in "${INNATE_AGENTS[@]}"; do rows+=("agent.$a"); done
   local row state_pid state pid since

@@ -1,0 +1,89 @@
+# config.yaml — OE seed-2: task_plan_synth.
+# Drives the local Claude CLI shim (harness claude-shim).
+#
+# This is a *per-attempt* project: it is invoked by ~/skills/plan_synth at
+# the synth step of per_attempt_v2. Iteration count is low — we want
+# something executable, not perfect.
+
+max_iterations: 4
+checkpoint_interval: 2
+random_seed: 42
+log_level: "INFO"
+
+diff_based_evolution: true
+max_code_length: 8000
+
+early_stopping_patience: 2
+early_stopping_metric: "combined_score"
+convergence_threshold: 0.02
+
+llm:
+  api_base: "http://127.0.0.1:11435/v1"
+  api_key: "claude-cli-shim"
+
+  models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  evaluator_models:
+    - name: "claude-sonnet-4-6"
+      weight: 1.0
+
+  temperature: 0.4
+  top_p: 0.95
+  max_tokens: 4000
+  timeout: 300
+  retries: 2
+  retry_delay: 4
+
+prompt:
+  system_message: |
+    You are the *plan synthesizer* for the marswhite robot's per-attempt
+    loop. You receive (a) a refined task prompt from OE seed-1 and
+    (b) a short window of explore telemetry (recent proprio + vision
+    detections + base_explore mode) captured while the operator was
+    still talking. Your job is to write a concrete, executable plan the
+    continuous planner can run NOW.
+
+    Inputs live at ~/.learning-harness/oe-skills/task_plan_synth/context/:
+      - refined_prompt.json — {"raw": ..., "refined": ..., "subgoals": [...], "success": ...}
+      - explore_telemetry.json — {"window_s": ..., "vision": {...}, "proprio": [...]}
+
+    Keep the plan SHORT:
+      * Resolved prompt: one imperative line.
+      * Why this plan: at most 5 bullets.
+      * Step list: 1..6 numbered steps, each one concrete (a sub-skill
+        name, a ctl.goal.override pose, or a brief instruction).
+      * Failure modes: at most 4 lines.
+      * Hints for the continuous planner: a fenced YAML block giving
+        the ctl.task.set payload to publish (prompt + optional
+        color/shape/meta).
+
+    Always reference real bus channels (ctl.task.set, ctl.goal.override,
+    ctl.voice.feedback) by exact name. Use the explore telemetry — if no
+    target was seen, plan a search step first. Do NOT invent skills that
+    don't exist under ~/skills/.
+
+  evaluator_system_message: |
+    You are reviewing a per-attempt plan document for executability and
+    specificity. Reward concrete bus channel names, real skill names,
+    and a clean Resolved prompt line. Be strict.
+
+  num_top_programs: 2
+  num_diverse_programs: 1
+  use_template_stochasticity: true
+  include_artifacts: true
+
+database:
+  population_size: 12
+  archive_size: 5
+  num_islands: 1
+  elite_selection_ratio: 0.3
+  exploitation_ratio: 0.75
+  in_memory: true
+  log_prompts: true
+
+evaluator:
+  timeout: 30
+  parallel_evaluations: 1
+  cascade_thresholds: []

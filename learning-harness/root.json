@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "tree_id": "learning-harness/root/v1",
-  "description": "The BT to rule them all. Top-level orchestrator: checks that the Redis ingest daemon (low-ingest) is supervised by harness up, then runs a looping trial-loop subtree, janitor, and harvest workers in parallel after a 1-shot ground-state observation. Designed to be the default tree loaded by `harness start`. Composes other trees via the `subtree` leaf; keep this file thin and put real task behavior in subtrees/.",
+  "tree_id": "learning-harness/root/v2",
+  "description": "Top-level orchestrator. Boot sequence: (1) speak the verbal --help banner via boot_announce so the operator hears the available verbal commands, (2) confirm the supervised low-ingest bus router is alive, (3) wait for the operator to dictate the first verbal task (ctl.voice.task) or fall back to autonomous trial-loop after a 60s grace, (4) run the per-attempt inspect/attempt/inspect/feedback loop inside trial-loop. Janitor + harvest still run in parallel. Keep this file thin and put real task behavior in subtrees/.",
   "root": {
     "type": "sequence",
     "name": "root",
@@ -15,22 +15,37 @@
           "tier": "low",
           "agent": "bt-runner",
           "event": "root.start",
-          "data": {"tree": "learning-harness/root/v1"}
+          "level": "info",
+          "data": {"tree": "learning-harness/root/v2"}
         }
       },
       {
-        "type": "bus_emit",
-        "name": "narrator-wake",
-        "channel": "ctl.task.set",
-        "payload": {
-          "prompt": "Harness online. Continuous control engaged. Starting trial.",
-          "meta": {"source": "root", "reason": "boot_announce"}
-        }
+        "type": "skill",
+        "name": "boot-announce",
+        "skill": "boot_announce",
+        "args": [],
+        "timeout_s": 30.0
       },
       {
         "type": "subtree",
         "name": "ground-state",
         "path": "subtrees/observe-once.json"
+      },
+      {
+        "type": "selector",
+        "name": "first-task-or-fallback",
+        "children": [
+          {
+            "type": "bus_wait",
+            "name": "wait-first-verbal-task",
+            "channel": "ctl.voice.task",
+            "timeout_ticks": 600
+          },
+          {
+            "type": "always_success",
+            "name": "first-task-fallback-to-autonomous"
+          }
+        ]
       },
       {
         "type": "parallel",
@@ -68,7 +83,8 @@
           "tier": "low",
           "agent": "bt-runner",
           "event": "root.done",
-          "data": {"tree": "learning-harness/root/v1"}
+          "level": "info",
+          "data": {"tree": "learning-harness/root/v2"}
         }
       }
     ]

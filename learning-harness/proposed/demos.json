@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "tree_id": "subtree/demos/v1",
+  "description": "Demos trial root: ground the bot, speak the verbal --help banner, then run watch_human_demo to capture a human demonstration and synthesize a plan that the per_attempt loop will execute.",
+  "root": {
+    "type": "sequence",
+    "name": "demos_root",
+    "children": [
+      {
+        "type": "skill",
+        "name": "ground_bot",
+        "skill": "reset",
+        "args": [],
+        "timeout_s": 30.0
+      },
+      {
+        "type": "skill",
+        "name": "announce_ready",
+        "skill": "boot_announce",
+        "args": [],
+        "timeout_s": 15.0
+      },
+      {
+        "type": "retry",
+        "name": "demo_capture_with_retry",
+        "n": 2,
+        "child": {
+          "type": "skill",
+          "name": "capture_human_demo",
+          "skill": "watch_human_demo",
+          "args": [],
+          "timeout_s": 600.0
+        }
+      }
+    ]
+  }
+}

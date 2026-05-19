@@ -40,12 +40,16 @@ CONTINUOUS_SERVICES=(
   # low-ingest owns Redis fan-out. It is a supervised service, not a BT leaf,
   # so tree termination cannot accidentally kill the bus router.
   "low-ingest:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/low-ingest/skill.py start"
-  # ── innate suite — robot drivers + perception + arm planner ──────────
-  # One launch covers cameras, arm_core, seg_localize_track, task_filter,
-  # sampling_controller, and obs_bridge — see maurice_bringup.launch.py.
+  # ── innate suite — robot drivers + perception + arm planner + cloud ─
+  # One launch covers everything ROS-side the harness needs:
+  #   robot_state_publisher, bringup_core, lidar, main_camera, stereo_depth,
+  #   arm_core, seg_localize_track, task_filter_node, sampling_controller,
+  #   obs_bridge, and (with_cloud:=true, default) the cloud bridges:
+  #   perception_bridge, innate_logger, innate_uninavid, innate_training_node,
+  #   brain_client. See maurice_bringup.launch.py for the launch-arg knobs.
   # Override at boot by passing launch args, e.g.
   #   ros2 launch maurice_bringup maurice_bringup.launch.py \
-  #     task_prompt:='find a red cup' with_yolo:=true
+  #     task_prompt:='find a red cup' with_yolo:=true with_cloud:=false
   "maurice_bringup:ros2 launch maurice_bringup maurice_bringup.launch.py"
   # ── harness continuous-planner tier ──────────────────────────────────
   # These are PYTHON skills (not ROS nodes). They subscribe to the Redis
@@ -393,8 +397,9 @@ harness up [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<componen
     <component>     bring up only one of:
                       redis | obs_bridge | foxglove | continuous | agents | <name>
                     where <name> is an agent name OR a continuous service
-                    (goal_router, task_supervisor, base_explore,
-                    vlm_depth_guide, maurice_bringup, bt-runner).
+                    (sysmon, low-ingest, maurice_bringup, goal_router,
+                    task_supervisor, base_explore, vlm_depth_guide,
+                    narrator, bt-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
   (redis) are checked; their failure is reported but does not abort up for the

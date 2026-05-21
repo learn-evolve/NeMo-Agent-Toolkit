@@ -20,6 +20,7 @@ INNATE_OS_DIR="${INNATE_OS_DIR:-$HOME/innate-os}"
 STACK_STATE="$HARNESS_STATE/stack.json"
 AGENTS_STATE="$HARNESS_STATE/agents"
 LOGS_DIR="$HARNESS_ROOT/state/logs/stack"
+CODEX_TMUX_SESSION="${HARNESS_CODEX_TMUX_SESSION:-harness-codex-agent}"
 
 # Innate-os agents the launcher can supervise. Order = startup order.
 # Entries here must have a matching .py at $INNATE_OS_DIR/agents/<name>.py —
@@ -85,6 +86,30 @@ CONTINUOUS_SERVICES=(
   "task_supervisor:python3 $HOME/skills/task_supervisor/skill.py"
   "base_explore:python3 $HOME/skills/base_explore/skill.py"
   "vlm_depth_guide:python3 $HOME/skills/vlm_depth_guide/skill.py"
+  # preset_executor: turns `ctl.arm.focus_preset` (a named joint-space
+  # preset + TTL) into a stream of Cartesian goals on
+  # `/perception/target_pose`. Backend-agnostic — drives both
+  # arm_controller and cumotion_planner through the preset's keypoints
+  # via FK. Needed for the `arm_goto_preset` BT skill to function on the
+  # cumotion backend (arm_controller also gets the focus_preset bias
+  # directly, but this daemon is required to translate keypoints to
+  # cartesian goals).
+  "preset_executor:python3 $HOME/skills/preset_executor/skill.py serve"
+  # arm_mux: MPPI cost-composition registry (shadow mode in v1). Tracks
+  # ctl.arm.contribute publications from arm_goto_preset and any other
+  # opt-in contributors, broadcasts evt.arm.contributions for telemetry.
+  # Required for the contribute-channel half of the preset bias path.
+  "arm_mux:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/arm_mux/skill.py"
+  # vlm_detection_critic: continuous VLM validation of YOLO detections
+  # across left/right/wrist streams. Republishes corrected `_vlm` mirror
+  # topics at ~5 Hz; saturated worker keeps the correction table fresh.
+  # Advisory in spirit — consumers opt in by switching to `_vlm` topics.
+  "vlm_detection_critic:python3 $HOME/skills/vlm_detection_critic/skill.py"
+  # scene_critic: clinical 5 Hz wrist-scene critic. Pairs the raw wrist
+  # frame with YOLO's annotated debug frame and POSTs both to claude-shim
+  # for a strict-JSON workspace description + per-detection corrections.
+  # Bypasses the chatty brain node. Publishes evt.scene.wrist.detailed.
+  "scene_critic:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/scene_critic/skill.py"
   # look_around_inspector bridges the arm controller's LOOK_AROUND state
   # to the inspect_scene VLM critic. Bus-only — no ROS dependency.
   # Debounced so re-emits during a still-running call are no-ops.
@@ -112,10 +137,9 @@ CONTINUOUS_SERVICES=(
   # subscriber misses the message). v1 = deterministic no-op stub; v2
   # wires Claude (Haiku for low-cost edits, Opus for structural rewrites).
   "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
-  # bt-runner — top-level orchestrator. Loads root.json (which references
-  # trial-loop → per_attempt_v2) and ticks it forever. This is the
-  # "high-level task" of putting away all the blocks.
-  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+  # bt-runner — top-level orchestrator. Loads root.pick_all.json and ticks it
+  # forever. This is the high-level task of putting every block in the crate.
+  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.pick_all.json --max-ticks 5000000 --tick-hz 10 --trace"
 )
 
 ensure_dir "$AGENTS_STATE" >/dev/null 2>&1 || mkdir -p "$AGENTS_STATE"
@@ -238,7 +262,24 @@ _foxglove_is_running() {
   [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
 }
 
-# claude-shim: local OpenAI-compatible HTTP server that fronts the Claude CLI.
+# codex-agent: persistent full-permission Codex tmux session.
+_codex_agent_up() {
+  bash "$LIB_DIR/codex_agent.sh" up || return 1
+  local pf="$AGENTS_STATE/codex-agent.pid"
+  _stack_set codex_agent up "pid=$(cat "$pf" 2>/dev/null)"
+}
+
+_codex_agent_down() {
+  bash "$LIB_DIR/codex_agent.sh" down || true
+  _stack_set codex_agent down
+}
+
+_codex_agent_is_running() {
+  local pf="$AGENTS_STATE/codex-agent.pid"
+  [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
+}
+
+# claude-shim: local OpenAI-compatible HTTP server that fronts Codex.
 # Required by vlm_depth_guide and any skill that POSTs to claude-shim's
 # /v1/chat/completions endpoint (default http://127.0.0.1:11435). Brought up
 # alongside redis so VLM-calling continuous services find it ready.
@@ -278,9 +319,29 @@ _ros_validate() {
 _continuous_state_dir() { echo "$AGENTS_STATE/continuous"; }
 _continuous_pidfile()   { echo "$(_continuous_state_dir)/$1.pid"; }
 _continuous_logfile()   { echo "$LOGS_DIR/continuous-$1.log"; }
+_continuous_tmux_script() { echo "$(_continuous_state_dir)/$1.tmux.sh"; }
+_log_monitor_window() { echo "${HARNESS_LOG_TMUX_WINDOW:-stack-logs}"; }
+_log_monitor_logfile() { echo "$LOGS_DIR/stack-live.log"; }
+_log_monitor_script() { echo "$AGENTS_STATE/stack-logs.tmux.sh"; }
+
+_continuous_tmux_window_exists() {
+  local name="$1"
+  have tmux || return 1
+  tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null || return 1
+  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | rg -qx "$name"
+}
+
+_continuous_tmux_pane_pid() {
+  local name="$1"
+  have tmux || return 1
+  tmux display-message -p -t "$CODEX_TMUX_SESSION:$name" '#{pane_pid}' 2>/dev/null || true
+}
 
 _continuous_is_running() {
   local name="$1"
+  if [ "$name" = "bt-runner" ] && _continuous_tmux_window_exists "$name"; then
+    return 0
+  fi
   local pf; pf=$(_continuous_pidfile "$name")
   [ -f "$pf" ] || return 1
   kill -0 "$(cat "$pf")" 2>/dev/null
@@ -309,7 +370,9 @@ _continuous_names() {
 _continuous_start() {
   local name="$1"
   if _continuous_is_running "$name"; then
-    ok "continuous $name: already running (pid=$(cat "$(_continuous_pidfile "$name")"))"
+    local running_pid
+    running_pid="$(cat "$(_continuous_pidfile "$name")" 2>/dev/null || true)"
+    ok "continuous $name: already running (pid=${running_pid:-tmux})"
     return 0
   fi
   local cmd
@@ -325,6 +388,10 @@ _continuous_start() {
   ensure_dir "$(_continuous_state_dir)" >/dev/null 2>&1 || mkdir -p "$(_continuous_state_dir)"
   local pf; pf=$(_continuous_pidfile "$name")
   local lf; lf=$(_continuous_logfile "$name")
+  if [ "$name" = "bt-runner" ]; then
+    _continuous_start_tmux "$name" "$cmd" "$pf" "$lf"
+    return $?
+  fi
   info "continuous $name: starting"
   # nohup + setsid keeps the child alive after we return.
   ( setsid bash -c "$cmd" >>"$lf" 2>&1 < /dev/null & echo $! > "$pf" )
@@ -350,8 +417,100 @@ _continuous_start() {
   return 0
 }
 
+_continuous_start_tmux() {
+  local name="$1" cmd="$2" pf="$3" lf="$4"
+  have tmux || {
+    warn "continuous $name: tmux not on PATH — falling back to detached shell"
+    info "continuous $name: starting"
+    ( setsid bash -c "$cmd" >>"$lf" 2>&1 < /dev/null & echo $! > "$pf" )
+    sleep 1
+    _continuous_is_running "$name" || {
+      _stack_set "continuous.$name" failed
+      err "continuous $name: failed to start — see $lf"
+      rm -f "$pf"
+      return 1
+    }
+    _stack_set "continuous.$name" up "pid=$(cat "$pf")"
+    ok "continuous $name: up (pid=$(cat "$pf"))"
+    return 0
+  }
+
+  tmux set-environment -g PATH "$PATH" 2>/dev/null || true
+  tmux set-environment -g PYTHONPATH "${PYTHONPATH:-}" 2>/dev/null || true
+  tmux set-environment -g HARNESS_ROOT "$HARNESS_ROOT" 2>/dev/null || true
+  tmux set-environment -g HARNESS_STATE "$HARNESS_STATE" 2>/dev/null || true
+  tmux set-environment -g HARNESS_SKILLS_ROOT "$HARNESS_SKILLS_ROOT" 2>/dev/null || true
+  tmux set-environment -g HARNESS_AGENTS_ROOT "$HARNESS_AGENTS_ROOT" 2>/dev/null || true
+  tmux set-environment -g INNATE_OS_ROOT "$INNATE_OS_ROOT" 2>/dev/null || true
+  tmux set-environment -g ROS_WS_PATH "$ROS_WS_PATH" 2>/dev/null || true
+
+  if ! tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null; then
+    _codex_agent_up || {
+      warn "continuous $name: codex tmux session unavailable — falling back to detached shell"
+      info "continuous $name: starting"
+      ( setsid bash -c "$cmd" >>"$lf" 2>&1 < /dev/null & echo $! > "$pf" )
+      sleep 1
+      _continuous_is_running "$name" || {
+        _stack_set "continuous.$name" failed
+        err "continuous $name: failed to start — see $lf"
+        rm -f "$pf"
+        return 1
+      }
+      _stack_set "continuous.$name" up "pid=$(cat "$pf")"
+      ok "continuous $name: up (pid=$(cat "$pf"))"
+      return 0
+    }
+  fi
+
+  if _continuous_tmux_window_exists "$name"; then
+    local pane_pid; pane_pid=$(_continuous_tmux_pane_pid "$name")
+    [ -n "$pane_pid" ] && printf '%s\n' "$pane_pid" > "$pf"
+    _stack_set "continuous.$name" up "tmux=$CODEX_TMUX_SESSION:$name pid=${pane_pid:-tmux}"
+    ok "continuous $name: already running in tmux ($CODEX_TMUX_SESSION:$name)"
+    return 0
+  fi
+
+  local script; script=$(_continuous_tmux_script "$name")
+  cat > "$script" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -f "$HARNESS_ROOT/env.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$HARNESS_ROOT/env.sh"
+fi
+cd "$HARNESS_ROOT"
+exec $cmd
+EOF
+  chmod +x "$script"
+  : > "$lf"
+
+  info "continuous $name: starting in tmux ($CODEX_TMUX_SESSION:$name)"
+  tmux new-window -d -t "$CODEX_TMUX_SESSION" -n "$name" -c "$HARNESS_ROOT" "$script"
+  tmux pipe-pane -o -t "$CODEX_TMUX_SESSION:$name" "cat >> '$lf'"
+  sleep 1
+  local pane_pid; pane_pid=$(_continuous_tmux_pane_pid "$name")
+  [ -n "$pane_pid" ] && printf '%s\n' "$pane_pid" > "$pf"
+  if _continuous_is_running "$name"; then
+    _stack_set "continuous.$name" up "tmux=$CODEX_TMUX_SESSION:$name pid=${pane_pid:-tmux}"
+    ok "continuous $name: up in tmux ($CODEX_TMUX_SESSION:$name pid=${pane_pid:-tmux})"
+    return 0
+  fi
+  _stack_set "continuous.$name" failed
+  err "continuous $name: failed to start in tmux — see $lf"
+  rm -f "$pf"
+  return 1
+}
+
 _continuous_stop() {
   local name="$1"
+  if [ "$name" = "bt-runner" ] && _continuous_tmux_window_exists "$name"; then
+    info "continuous $name: stopping tmux window ($CODEX_TMUX_SESSION:$name)"
+    tmux kill-window -t "$CODEX_TMUX_SESSION:$name" 2>/dev/null || true
+    rm -f "$(_continuous_pidfile "$name")"
+    _stack_set "continuous.$name" down
+    ok "continuous $name: stopped"
+    return 0
+  fi
   local pf; pf=$(_continuous_pidfile "$name")
   if [ ! -f "$pf" ]; then
     warn "continuous $name: not running (no pidfile)"
@@ -386,6 +545,67 @@ _continuous_down() {
       _continuous_stop "$name"
     fi
   done < <(_continuous_names)
+}
+
+_log_monitor_is_running() {
+  local win; win=$(_log_monitor_window)
+  have tmux || return 1
+  tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null || return 1
+  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | rg -qx "$win"
+}
+
+_log_monitor_start() {
+  local win; win=$(_log_monitor_window)
+  local lf; lf=$(_log_monitor_logfile)
+  local script; script=$(_log_monitor_script)
+
+  have tmux || {
+    warn "log monitor: tmux not on PATH — skipping aggregate log window"
+    return 1
+  }
+  if ! tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null; then
+    _codex_agent_up || {
+      warn "log monitor: codex tmux session unavailable — skipping"
+      return 1
+    }
+  fi
+  if _log_monitor_is_running; then
+    ok "log monitor: already running in tmux ($CODEX_TMUX_SESSION:$win)"
+    return 0
+  fi
+
+  mkdir -p "$LOGS_DIR" "$AGENTS_STATE"
+  cat > "$script" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+LOGS_DIR="$LOGS_DIR"
+cd "$HARNESS_ROOT"
+printf '[stack-logs] streaming %s/*.log (Ctrl-b d detaches tmux)\\n' "\$LOGS_DIR"
+while true; do
+  mapfile -t files < <(find "\$LOGS_DIR" -maxdepth 1 -type f -name '*.log' | sort)
+  if [ "\${#files[@]}" -eq 0 ]; then
+    sleep 1
+    continue
+  fi
+  timeout 10 tail -n 0 -F "\${files[@]}" || true
+done
+EOF
+  chmod +x "$script"
+  : > "$lf"
+  info "log monitor: starting in tmux ($CODEX_TMUX_SESSION:$win)"
+  tmux new-window -d -t "$CODEX_TMUX_SESSION" -n "$win" -c "$HARNESS_ROOT" "$script"
+  tmux pipe-pane -o -t "$CODEX_TMUX_SESSION:$win" "cat >> '$lf'"
+  _stack_set log_monitor up "tmux=$CODEX_TMUX_SESSION:$win log=$lf"
+  ok "log monitor: streaming stack logs to tmux=$CODEX_TMUX_SESSION:$win and $lf"
+}
+
+_log_monitor_stop() {
+  local win; win=$(_log_monitor_window)
+  if _log_monitor_is_running; then
+    info "log monitor: stopping tmux window ($CODEX_TMUX_SESSION:$win)"
+    tmux kill-window -t "$CODEX_TMUX_SESSION:$win" 2>/dev/null || true
+  fi
+  _stack_set log_monitor down
 }
 
 # ---- innate-os agents -----------------------------------------------------
@@ -481,7 +701,7 @@ harness up [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<componen
     --no-agents     skip innate-os agents (harness_agent, role_agent)
     --no-continuous skip the continuous-planner services
     <component>     bring up only one of:
-                      redis | obs_bridge | foxglove | continuous | agents | <name>
+                      redis | obs_bridge | foxglove | codex-agent | log-monitor | continuous | agents | <name>
                     where <name> is an agent name OR a continuous service
                     (sysmon, low-ingest, voice_router, maurice_bringup,
                     goal_router, task_supervisor, base_explore,
@@ -494,11 +714,12 @@ EOF
 }
 
 cmd_up() {
-  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_claude_shim=0 only=""
+  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_claude_shim=0 no_codex_agent=0 only=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-ros)        no_ros=1; shift ;;
       --no-foxglove)   no_foxglove=1; shift ;;
+      --no-codex-agent) no_codex_agent=1; shift ;;
       --no-claude-shim) no_claude_shim=1; shift ;;
       --no-agents)     no_agents=1; shift ;;
       --no-continuous) no_continuous=1; shift ;;
@@ -514,6 +735,8 @@ cmd_up() {
       redis)      _redis_up      || true; return 0 ;;
       obs_bridge) _obs_bridge_up || true; return 0 ;;
       foxglove)   _foxglove_up   || true; return 0 ;;
+      codex-agent|codex_agent) _codex_agent_up || true; return 0 ;;
+      log-monitor|log_monitor|stack-logs|stack_logs) _log_monitor_start || true; return 0 ;;
       claude-shim|claude_shim) _claude_shim_up || true; return 0 ;;
       continuous) _continuous_up || true; return 0 ;;
       agents)     _agents_up     || true; return 0 ;;
@@ -576,6 +799,14 @@ cmd_up() {
     info "claude-shim: skipped (--no-claude-shim)"
     _stack_set claude_shim skipped "--no-claude-shim"
   fi
+  if [ "$no_codex_agent" = 0 ]; then
+    _codex_agent_up || warn "codex-agent up failed — persistent Codex tmux shell unavailable"
+    _log_monitor_start || warn "log monitor failed — per-service logs are still written under $LOGS_DIR"
+  else
+    info "codex-agent: skipped (--no-codex-agent)"
+    _stack_set codex_agent skipped "--no-codex-agent"
+    _stack_set log_monitor skipped "--no-codex-agent"
+  fi
   if [ "$no_ros" = 0 ]; then
     _ros_validate || true
   fi
@@ -617,7 +848,7 @@ cmd_down_usage() {
 harness down [<component>]
 
   Stop the stack in reverse dependency order
-  (agents -> continuous -> foxglove -> obs_bridge -> redis).
+  (agents -> continuous -> log-monitor -> foxglove -> obs_bridge -> redis).
   Or pass one component name to stop only that.
 EOF
 }
@@ -630,6 +861,8 @@ cmd_down() {
       redis)      _redis_down;      return 0 ;;
       obs_bridge) _obs_bridge_down; return 0 ;;
       foxglove)   _foxglove_down;   return 0 ;;
+      codex-agent|codex_agent) _codex_agent_down; return 0 ;;
+      log-monitor|log_monitor|stack-logs|stack_logs) _log_monitor_stop; return 0 ;;
       claude-shim|claude_shim) _claude_shim_down; return 0 ;;
       continuous) _continuous_down; return 0 ;;
       agents)     _agents_down;     return 0 ;;
@@ -649,8 +882,10 @@ cmd_down() {
   info "harness down: reversing stack"
   _agents_down
   _continuous_down
+  _log_monitor_stop
   _foxglove_down
   _claude_shim_down
+  _codex_agent_down
   _obs_bridge_down
   _redis_down
   ok "harness down: complete"
@@ -675,6 +910,9 @@ _component_state() {
       local pf="$AGENTS_STATE/obs_bridge.pid"
       if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
         echo -e "up\t$(cat "$pf")"
+      elif pid=$(pgrep -f '/obs_bridge/obs_bridge_node\b|obs_bridge_node --ros-args' 2>/dev/null | head -n 1) && [ -n "$pid" ]; then
+        printf '%s\n' "$pid" > "$pf" 2>/dev/null || true
+        echo -e "up\t$pid"
       else
         echo -e "not running\t-"
       fi
@@ -687,10 +925,25 @@ _component_state() {
         echo -e "not running\t-"
       fi
       ;;
+    codex_agent)
+      if _codex_agent_is_running; then
+        local pf="$AGENTS_STATE/codex-agent.pid"
+        echo -e "up\t$(cat "$pf" 2>/dev/null || echo tmux)"
+      else
+        echo -e "not running\t-"
+      fi
+      ;;
     claude_shim)
       local pf="$AGENTS_STATE/claude-shim.pid"
       if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
         echo -e "up\t$(cat "$pf")"
+      else
+        echo -e "not running\t-"
+      fi
+      ;;
+    log_monitor)
+      if _log_monitor_is_running; then
+        echo -e "up\t$CODEX_TMUX_SESSION:$(_log_monitor_window)"
       else
         echo -e "not running\t-"
       fi
@@ -706,7 +959,9 @@ _component_state() {
     continuous.*)
       local name="${comp#continuous.}"
       if _continuous_is_running "$name"; then
-        echo -e "up\t$(cat "$(_continuous_pidfile "$name")")"
+        local pid
+        pid="$(cat "$(_continuous_pidfile "$name")" 2>/dev/null || true)"
+        echo -e "up\t${pid:-tmux}"
       else
         echo -e "not running\t-"
       fi
@@ -720,7 +975,7 @@ _component_state() {
 cmd_status() {
   printf '%-30s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
   printf '%-30s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
-  local rows=(redis obs_bridge foxglove claude_shim)
+  local rows=(redis obs_bridge foxglove codex_agent claude_shim log_monitor)
   while IFS= read -r n; do rows+=("continuous.$n"); done < <(_continuous_names)
   for a in "${INNATE_AGENTS[@]}"; do rows+=("agent.$a"); done
   local row state_pid state pid since
@@ -760,6 +1015,8 @@ cmd_logs() {
     redis)      have docker && docker logs --tail "$tail_n" harness-redis ;;
     obs_bridge) tail -n "$tail_n" "$LOGS_DIR/obs_bridge.log" 2>/dev/null || warn "no log yet" ;;
     foxglove)   bash "$LIB_DIR/foxglove.sh" logs "$tail_n" ;;
+    codex-agent|codex_agent) bash "$LIB_DIR/codex_agent.sh" logs "$tail_n" ;;
+    log-monitor|log_monitor|stack-logs|stack_logs) tail -n "$tail_n" "$(_log_monitor_logfile)" 2>/dev/null || warn "no log yet" ;;
     *)
       if [ -f "$LOGS_DIR/${comp}.log" ]; then
         tail -n "$tail_n" "$LOGS_DIR/${comp}.log"
@@ -848,7 +1105,7 @@ Production launcher for the local stack (Stage C C.7 runtime).
   logs    <component> [--tail N]                  view logs
   agents  <list|start|stop|status>                wrap individual agents
 
-Components: redis, obs_bridge, foxglove, continuous, agents
+Components: redis, obs_bridge, foxglove, codex-agent, claude-shim, continuous, agents
             (or any continuous service / innate-os agent name).
 EOF
 }

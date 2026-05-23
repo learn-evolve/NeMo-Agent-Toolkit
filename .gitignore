@@ -74,6 +74,10 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+# uv / setuptools editable-install metadata
+*.egg-info/
+build/
+dist/
 
 # --- large model + dataset blobs (never committed; pushed via HF/B2) ---
 *.bag

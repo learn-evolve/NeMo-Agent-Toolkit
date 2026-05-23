@@ -13,6 +13,13 @@ runs/*
 # Per-skill eval + legacy single-skill eval roots — pure runtime
 /runs/_eval/
 /runs/_skill_eval/
+# Per-invocation OE run directories (each `harness oe run` writes a timestamped dir;
+# the tracked OE projects live under oe/<project_name>/ without timestamps).
+oe/prompt_refine_*/
+oe/plan_synth_*/
+oe/plan_*/
+oe/stuck_*/
+oe/task_*_2[0-9]*/
 ipc/*/inbox/
 ipc/*/outbox/
 ipc/*/archive/
@@ -36,6 +43,10 @@ state/agents/*.pid
 state/agents/*.log
 state/agents/**/*.pid
 state/agents/**/*.log
+# auto-generated tmux launcher scripts (regenerated on each `harness up`)
+state/agents/**/*.tmux.sh
+# per-trial bus message capture (runtime artifact, mirrors to runs/<exp>/)
+state/messages/
 # arm exploration runtime — checkpoints, candidate logs, etc. The seed
 # trajectories under standard_trajectories/ ARE tracked; this excludes
 # the runtime-mutable streams.

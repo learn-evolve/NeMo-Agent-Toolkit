@@ -147,8 +147,8 @@ targets:
   low-executor:      { kind: skill, name: low-executor,      mode: in_process }
   episode-close:     { kind: skill, name: episode-close,     mode: in_thread }
   bag-recorder:      { kind: skill, name: bag-recorder,      mode: in_thread }
-  mid-corrector:     { kind: agent, name: mid-corrector,     mode: subprocess }
-  mid-skill-tester:  { kind: agent, name: mid-skill-tester,  mode: subprocess }
+  mid-corrector:     { kind: agent, name: mid-corrector,     mode: invoke_only }
+  mid-skill-tester:  { kind: agent, name: mid-skill-tester,  mode: invoke_only }
   high-planner:      { kind: agent, name: high-planner,      mode: subprocess }
   high-postmortem:   { kind: agent, name: high-postmortem,   mode: subprocess }
   high-skill-author: { kind: agent, name: high-skill-author, mode: subprocess }

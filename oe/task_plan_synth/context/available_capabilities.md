@@ -183,14 +183,14 @@ metadata:
 
 ---
 name: bt_refine_bridge
-description: Close the test → trial → postmortem → refine loop. Subscribes to evt.postmortem.complete; when a trial finishes with a non-empty proposal.diff in its trial dir, reads the currently-active BT tree, publishes ctl.bt-author.request with the proposal goal, waits for ctl.bt-author.reply, validates the patch, and saves the patched tree under trees/proposed/<tree>.next.json. Never auto-promotes to root.json — that remains a human decision. Idempotent: re-running on the same trial is a no-op once .refine_bridged exists in the trial dir.
-metadata:
-  type: harness_skill
-  tier: low
-  invokes: redis (evt.postmortem.complete, ctl.bt-author.{request,reply}, evt.log), subprocess (harness bt validate)
----
-
-# bt_refine_bridge — auto-bridge postmortem → bt-author
+description: >-
+  Close the test → trial → postmortem → refine loop. Subscribes to
+  evt.postmortem.complete; when a trial finishes with a non-empty proposal.diff
+  in its trial dir, reads the currently-active BT tree, publishes
+  ctl.bt-author.request with the proposal goal, waits for ctl.bt-author.reply,
+  validates the patch, and saves the patched tree under
+  trees/proposed/<tree>.next.json. Never auto-promotes to root.json — that
+  remains a human decision. Idempotent: re-running on the same trial is a no-op
 
 ## skill: come_here
 - path: `/home/jetson1/skills/come_here`
@@ -213,14 +213,14 @@ metadata:
 
 ---
 name: data-harvester
-description: Walks finalized trial dirs (those with .hf_verified) and extracts training samples — YOLO crops at every obs.vision detection timestamp, grasp samples on successful pick trials. Two modes: `local` scans ~/.learning-harness/runs/; `hf` pulls trial bundles from peer bots' HuggingFace dataset repos. Idempotent via per-trial .harvested marker and a state file. Designed to fire from a BT subtree on a periodic gate (default 15 min) ahead of the janitor's prune phase so images are still on disk.
-metadata:
-  type: harness_skill
-  tier: low
-  invokes: rosbag2_py (optional), huggingface_hub (optional), opencv (cv2)
----
-
-# data-harvester — extract training samples from trial dirs
+description: >-
+  Walks finalized trial dirs (those with .hf_verified) and extracts training
+  samples — YOLO crops at every obs.vision detection timestamp, grasp samples on
+  successful pick trials. Two modes: `local` scans ~/.learning-harness/runs/;
+  `hf` pulls trial bundles from peer bots' HuggingFace dataset repos.
+  Idempotent via per-trial .harvested marker and a state file. Designed to fire
+  from a BT subtree on a periodic gate (default 15 min) ahead of the janitor's
+  prune phase so images are still on disk.
 
 ## skill: episode-close
 - path: `/home/jetson1/skills/episode-close`
@@ -332,14 +332,14 @@ metadata:
 
 ---
 name: look_around_inspector
-description: Bus-driven bridge between the arm controller's LOOK_AROUND state and the inspect_scene VLM skill. Subscribes to ctl.look_around.inspect, fires inspect_scene with the carried target, captures its rich dictation-style output (description, layout, per-detection tracking hints), pipes the description through narrator (/brain/tts), and lets inspect_scene's own publish hook deliver the chosen detection's xyz on ctl.look_around.target. Idempotent: a re-entrant inspect during a still-running call is debounced (60 s default) so the controller can re-emit safely without spawning duplicate VLM round-trips.
-metadata:
-  type: harness_skill
-  tier: mid
-  invokes: redis (ctl.look_around.*, evt.scene.*), subprocess (~/skills/inspect_scene/skill.py)
----
-
-# look_around_inspector — VLM-in-the-loop scene critic
+description: >-
+  Bus-driven bridge between the arm controller's LOOK_AROUND state and the
+  inspect_scene VLM skill. Subscribes to ctl.look_around.inspect, fires
+  inspect_scene with the carried target, captures its rich dictation-style
+  output (description, layout, per-detection tracking hints), pipes the
+  description through narrator (/brain/tts), and lets inspect_scene's own
+  publish hook deliver the chosen detection's xyz on ctl.look_around.target.
+  Idempotent: a re-entrant inspect during a still-running call is debounced
 
 ## skill: low-executor
 - path: `/home/jetson1/skills/low-executor`
@@ -347,14 +347,14 @@ metadata:
 
 ---
 name: low-executor
-description: Validates ctl.plan.amend proposals against the PlanAmend JSONSchema in contracts/events.yaml and publishes ctl.plan.applied (accepted) or ctl.plan.rejected (rejected). Pure validation — no semantic decisions. Also forwards act.cmd to ROS topics when a ROS bridge is configured (today: stubbed, see Phase B).
+description: >-
+  Validates ctl.plan.amend proposals against the PlanAmend JSONSchema in
+  contracts/events.yaml and publishes ctl.plan.applied (accepted) or
+  ctl.plan.rejected (rejected). Pure validation — no semantic decisions. Also
+  forwards act.cmd to ROS topics when a ROS bridge is configured (today:
+  stubbed, see Phase B).
 metadata:
   type: harness_skill
-  tier: low
-  invokes: redis
----
-
-# low-executor — schema-validated amend acceptor
 
 ## skill: low-ingest
 - path: `/home/jetson1/skills/low-ingest`
@@ -375,16 +375,16 @@ metadata:
 - path: `/home/jetson1/skills/narrator`
 - entrypoint: `/home/jetson1/skills/narrator/skill.py`
 
-# narrator — continual narrator on /brain/tts + /brain/narration
-
-Long-running. Translates a curated set of redis bus channels into:
-
-1. Short **spoken** lines on the ROS `/brain/tts` topic (audio), and
-2. Per-emit **JSON-encoded `std_msgs/String`** records on
-   `/brain/narration` (text record bound to ROS time, captured by
-   `bag-recorder` for every trial).
-
-The narration topic stays on even in QUIET mode — only the TTS audio is
+---
+name: narrator
+description: >-
+  Continual narrator that translates curated Redis bus channels into spoken
+  lines on /brain/tts and JSON text records on /brain/narration.
+metadata:
+  type: harness_skill
+  tier: low
+  invokes: redis, rclpy (/brain/tts, /brain/narration)
+---
 
 ## skill: observe
 - path: `/home/jetson1/skills/observe`
@@ -508,13 +508,14 @@ metadata:
 
 ---
 name: scene_critic
-description: Clinical 5 Hz VLM scene critic for the wrist camera. Subscribes to the raw wrist frame (`/mars/arm/image_raw`), the YOLO-annotated debug frame (`/perception/wrist/debug/image_annotated/compressed`), and the live `/perception/wrist/detections` array. On each tick it snapshots the most recent (raw, annotated, detections) triple, base64-encodes both images, and POSTs them to the local llm-shim (`http://127.0.0.1:11435`) with a strict-JSON system prompt. The VLM returns a structured workspace description — enumerated objects with color/shape/grid-position from a fixed enum, groupings, gripper visibility, and per-detection YOLO corrections. Output is republished on Redis as `evt.scene.wrist.detailed` (full envelope) and `evt.scene.wrist.corrections` (just the label-correction list). Bypasses the chatty `brain` node entirely — direct shim call, JSON-only response. Backpressure-safe: never more than one outstanding VLM call (`evt.scene.wrist.skipped reason=in_flight`). Stale images (>1 s) yield `evt.scene.wrist.stale`.
-metadata:
-  type: perception_critic
-  invokes: rclpy /mars/arm/image_raw + /perception/wrist/debug/image_annotated[/compressed] + /perception/wrist/detections, local llm-shim VLM, redis pub
----
-
-# scene_critic
+description: >-
+  Clinical 5 Hz VLM scene critic for the wrist camera. Subscribes to the raw
+  wrist frame (`/mars/arm/image_raw`), the YOLO-annotated debug frame
+  (`/perception/wrist/debug/image_annotated/compressed`), and the live
+  `/perception/wrist/detections` array. On each tick it snapshots the most
+  recent (raw, annotated, detections) triple, base64-encodes both images, and
+  POSTs them to the local llm-shim (`http://127.0.0.1:11435`) with a strict-JSON
+  system prompt. The VLM returns a structured workspace description —
 
 ## skill: stuck_recovery
 - path: `/home/jetson1/skills/stuck_recovery`
@@ -534,16 +535,16 @@ metadata:
 - path: `/home/jetson1/skills/sysmon`
 - entrypoint: `/home/jetson1/skills/sysmon/skill.py`
 
-# sysmon — continuous all-systems-online watchdog
-
-Loops at CHECK_PERIOD_S (default 15s) and:
-
-1. Discovers every harness-managed continuous service via
-   `~/.learning-harness/state/agents/continuous/*.pid`.
-2. For each, checks the pidfile's PID is alive (`kill -0`).
-3. If dead, runs `harness up <name>` to relaunch. Throttles re-attempt to
-   one per RESTART_COOLDOWN_S (default 60s) per service.
-4. On every cycle, publishes `evt.log` `health.tick` with up/down counts
+---
+name: sysmon
+description: >-
+  Continuous all-systems-online watchdog. Discovers harness-managed continuous
+  services, checks their pidfiles, relaunches dead services with throttling, and
+  publishes health transition events.
+metadata:
+  type: harness_skill
+  tier: low
+  invokes: filesystem (pidfiles), subprocess (harness up), redis (evt.log, ctl.task.set)
 
 ## skill: systems_check
 - path: `/home/jetson1/skills/systems_check`
@@ -551,14 +552,14 @@ Loops at CHECK_PERIOD_S (default 15s) and:
 
 ---
 name: systems_check
-description: Self-diagnose skill triggered by "hey bot systems check" (ctl.voice.command action=systems_check). Runs a parallel sweep across redis, harness continuous services, ROS node liveness, camera feed freshness, arm joint-state freshness, lidar freshness, perception detection freshness, and obs_bridge channel health, then speaks a concise one-paragraph status verdict in J-3SO voice via evt.log (narrator picks it up). Each subsystem check uses inspect_scene's evidence-based pattern: it doesn't trust pidfiles, it samples the actual data stream. Exits SUCCESS regardless of findings — the verdict is the output. The narrator will report any failures honestly.
-metadata:
-  type: harness_skill
-  tier: low
-  invokes: redis (channels.* sampling), filesystem (pidfiles), ros2 node list, llm-shim (optional)
----
-
-# systems_check — "hey bot, are you ok?"
+description: >-
+  Self-diagnose skill triggered by "hey bot systems check" (ctl.voice.command
+  action=systems_check). Runs a parallel sweep across redis, harness continuous
+  services, ROS node liveness, camera feed freshness, arm joint-state freshness,
+  lidar freshness, perception detection freshness, and obs_bridge channel
+  health, then speaks a concise one-paragraph status verdict in J-3SO voice via
+  evt.log (narrator picks it up). Each subsystem check uses inspect_scene's
+  evidence-based pattern: it doesn't trust pidfiles, it samples the actual data
 
 ## skill: task_supervisor
 - path: `/home/jetson1/skills/task_supervisor`

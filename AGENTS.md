@@ -45,11 +45,12 @@ there must be no `~/.learning-harness/innate-os` symlink or directory.
    under `~/skills/<name>/`; new agents go under `~/agents/<name>/`. The
    harness only contains the scripts that find, link, and orchestrate them.
 
-2. **Do NOT add skill or agent code under `~/innate-os/`.** Innate-os is the
-   robot OS — it imports and invokes skills/agents but does not own them. Its
-   `skills/` and `agents/` directories hold legacy robot primitives
-   (`arm_move_to_xyz.py`, `chess_agent.py`, …); treat those as frozen unless
-   the user asks otherwise.
+2. **Do NOT add harness skill or agent code under `~/innate-os/`.** Innate-os is
+   the robot OS. Its `skills/` and `agents/` directories hold working robot
+   primitives (`arm_move_to_xyz.py`, `chess_agent.py`, …), and the harness may
+   call those primitives directly while running trials. Keep new harness skills
+   in `~/skills`, but small targeted rewrites to `~/innate-os/skills` are
+   allowed when a primitive is stuck or needs a local fix.
 
 3. **Scaffold with the harness CLI** so the layout is consistent:
    ```sh
@@ -69,6 +70,12 @@ there must be no `~/.learning-harness/innate-os` symlink or directory.
    by `harness refs sync`; `~/innate-os` is referenced via env vars, not
    mounted into this tree. Local edits to either will be lost or will leak
    into the wrong repo.
+
+7. **Haiku/low-cost stuck recovery may make small code rewrites.** When a
+   stuck task has enough evidence of a local bug, the Haiku path or another
+   low-cost rewrite loop may propose or apply narrow, testable edits to
+   `~/skills/<name>/` or to the called primitive under `~/innate-os/skills`.
+   Keep those edits tied to the observed failure.
 
 ## Per-skill eval framework
 

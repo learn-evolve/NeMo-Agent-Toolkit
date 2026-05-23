@@ -1,133 +1,240 @@
 {
-  "version": 1,
-  "tree_id": "subtree/per_attempt/v2",
-  "description": "Per-attempt loop v2 — operator-direction: start exploring immediately while OE seed-1 (prompt_refine) refines the raw verbal task in the background; OE seed-2 (plan_synth) then takes (refined prompt + explore telemetry) to produce an executable plan; we publish ctl.task.set with that plan, wait for ctl.task.complete, inspect_scene to verify, then block on the high-postmortem agent's evt.postmortem.complete before falling through to ctl.voice.feedback (silence == retry).",
-  "root": {
-    "type": "sequence",
-    "name": "per-attempt-cycle-v2",
-    "children": [
-      {"type": "bus_emit", "name": "evt.attempt.start", "channel": "evt.log",
-       "payload": {"tier": "low", "agent": "per_attempt_v2",
-                   "event": "attempt.start", "level": "info",
-                   "data": {"phase": "explore_and_refine", "tree": "subtree/per_attempt/v2"}}},
-
-      {"type": "skill", "name": "evaluate-planning-start",
-       "skill": "harness",
-       "args": ["evaluate", "capture", "--stage", "planning", "--step", "attempt_start"],
-       "timeout_s": 10.0},
-
-      {"type": "bus_emit", "name": "ctl.arm.active_planner.sampling",
-       "channel": "ctl.arm.active_planner",
-       "payload": {"source": "sampling_controller",
-                   "meta": {"source": "per_attempt_v2",
-                            "reason": "default_low_level_controller"}}},
-
-      {"type": "skill", "name": "arm-start-folded-rest",
-       "skill": "arm_goto_preset",
-       "args": ["--preset", "carry_tucked",
-                "--duration-s", "20"],
-       "timeout_s": 5.0},
-
-      {"type": "parallel",
-       "name": "explore-while-refine",
-       "policy": "success_on_all",
-       "children": [
-         {"type": "bus_emit", "name": "ctl.base_explore.set.search",
-          "channel": "ctl.base_explore.set",
-          "payload": {"mode": "search", "timeout_s": 300.0,
-                      "source": "per_attempt_v2",
-                      "note": "explore in parallel with prompt_refine OE seed"}},
-
-         {"type": "skill", "name": "prompt-refine-oe-seed-1",
-          "skill": "prompt_refine",
-          "args": [],
-          "timeout_s": 120.0}
-       ]},
-
-      {"type": "bus_emit", "name": "evt.attempt.synth", "channel": "evt.log",
-       "payload": {"tier": "low", "agent": "per_attempt_v2",
-                   "event": "attempt.synth", "level": "info",
-                   "data": {"phase": "plan_synth"}}},
-
-      {"type": "skill", "name": "plan-synth-oe-seed-2",
-       "skill": "plan_synth",
-       "args": ["--refined-channel", "ctl.task.refined",
-                "--telemetry-window-s", "8",
-                "--out-channel", "ctl.task.plan",
-                "--timeout", "120"],
-       "timeout_s": 150.0},
-
-      {"type": "skill", "name": "evaluate-pre-task",
-       "skill": "harness",
-       "args": ["evaluate", "capture", "--stage", "pre_task", "--step", "after_plan_synth"],
-       "timeout_s": 10.0},
-
-      {"type": "bus_emit", "name": "ctl.base_explore.set.off-pre-exec",
-       "channel": "ctl.base_explore.set",
-       "payload": {"mode": "off", "source": "per_attempt_v2",
-                   "note": "stop base explore before executing the synthesized plan"}},
-
-      {"type": "selector",
-       "name": "execute-or-timeout",
-       "children": [
-         {"type": "bus_wait",
-          "name": "wait-task-complete",
-          "channel": "ctl.task.complete",
-          "timeout_ticks": 1500},
-         {"type": "always_success", "name": "execute-timeout-fallback"}
-       ]},
-
-      {"type": "skill", "name": "inspect-result",
-       "skill": "inspect_scene",
-       "args": ["--mode", "verify", "--timeout", "5.0"],
-       "timeout_s": 20.0},
-
-      {"type": "skill", "name": "evaluate-post-task",
-       "skill": "harness",
-       "args": ["evaluate", "capture", "--stage", "post_task", "--step", "after_inspect_scene"],
-       "timeout_s": 10.0},
-
-      {"type": "skill", "name": "evaluate-final-manifest",
-       "skill": "harness",
-       "args": ["evaluate", "finalize"],
-       "timeout_s": 10.0},
-
-      {"type": "bus_emit", "name": "evt.attempt.result_spoken", "channel": "evt.log",
-       "payload": {"tier": "low", "agent": "per_attempt_v2",
-                   "event": "attempt.result", "level": "info",
-                   "data": {"phase": "awaiting_postmortem",
-                            "spoken": "Attempt complete. Waiting on post-mortem."}}},
-
-      {"type": "selector",
-       "name": "postmortem-or-timeout",
-       "children": [
-         {"type": "bus_wait",
-          "name": "wait-postmortem-complete",
-          "channel": "evt.postmortem.complete",
-          "timeout_ticks": 300},
-         {"type": "always_success", "name": "postmortem-timeout-fallback"}
-       ]},
-
-      {"type": "bus_emit", "name": "evt.attempt.postmortem_received", "channel": "evt.log",
-       "payload": {"tier": "low", "agent": "per_attempt_v2",
-                   "event": "attempt.postmortem", "level": "info",
-                   "data": {"phase": "awaiting_feedback",
-                            "spoken": "Post-mortem received. Say try again, next, or stop."}}},
-
-      {"type": "selector",
-       "name": "feedback-or-default-retry",
-       "children": [
-         {"type": "bus_wait",
-          "name": "wait-voice-feedback",
-          "channel": "ctl.voice.feedback",
-          "timeout_ticks": 200},
-         {"type": "always_success", "name": "no-feedback-default-retry"}
-       ]},
-
-      {"type": "bus_emit", "name": "evt.attempt.done", "channel": "evt.log",
-       "payload": {"tier": "low", "agent": "per_attempt_v2",
-                   "event": "attempt.done", "level": "info",
-                   "data": {"note": "v2: outer retry decorator decides whether to loop"}}}
-    ]
-  }
+    "version": 1,
+    "tree_id": "subtree/per_attempt/v2",
+    "description": "Per-attempt loop v2 \u2014 operator-direction: start exploring immediately while OE seed-1 (prompt_refine) refines the raw verbal task in the background; OE seed-2 (plan_synth) then takes refined prompt plus explore telemetry to publish ctl.task.set. The tree waits for ctl.task.complete and verifies with inspect_scene. Trial stop and postmortem happen in trial-loop after the capped attempt cycle exits.",
+    "root": {
+        "type": "sequence",
+        "name": "per-attempt-cycle-v2",
+        "children": [
+            {
+                "type": "bus_emit",
+                "name": "evt.attempt.start",
+                "channel": "evt.log",
+                "payload": {
+                    "tier": "low",
+                    "agent": "per_attempt_v2",
+                    "event": "attempt.start",
+                    "level": "info",
+                    "data": {
+                        "phase": "explore_and_refine",
+                        "tree": "subtree/per_attempt/v2"
+                    }
+                }
+            },
+            {
+                "type": "skill",
+                "name": "evaluate-planning-start",
+                "skill": "harness",
+                "args": [
+                    "evaluate",
+                    "capture",
+                    "--stage",
+                    "planning",
+                    "--step",
+                    "attempt_start"
+                ],
+                "timeout_s": 10.0
+            },
+            {
+                "type": "bus_emit",
+                "name": "ctl.arm.active_planner.sampling",
+                "channel": "ctl.arm.active_planner",
+                "payload": {
+                    "source": "sampling_controller",
+                    "meta": {
+                        "source": "per_attempt_v2",
+                        "reason": "default_low_level_controller"
+                    }
+                }
+            },
+            {
+                "type": "skill",
+                "name": "arm-start-folded-rest",
+                "skill": "arm_goto_preset",
+                "args": [
+                    "--preset",
+                    "carry_tucked",
+                    "--duration-s",
+                    "20"
+                ],
+                "timeout_s": 5.0
+            },
+            {
+                "type": "parallel",
+                "name": "explore-while-refine",
+                "policy": "success_on_all",
+                "children": [
+                    {
+                        "type": "bus_emit",
+                        "name": "ctl.base_explore.set.search",
+                        "channel": "ctl.base_explore.set",
+                        "payload": {
+                            "mode": "search",
+                            "timeout_s": 300.0,
+                            "source": "per_attempt_v2",
+                            "note": "explore in parallel with prompt_refine OE seed"
+                        }
+                    },
+                    {
+                        "type": "skill",
+                        "name": "prompt-refine-oe-seed-1",
+                        "skill": "prompt_refine",
+                        "args": [],
+                        "timeout_s": 120.0
+                    }
+                ]
+            },
+            {
+                "type": "bus_emit",
+                "name": "evt.attempt.synth",
+                "channel": "evt.log",
+                "payload": {
+                    "tier": "low",
+                    "agent": "per_attempt_v2",
+                    "event": "attempt.synth",
+                    "level": "info",
+                    "data": {
+                        "phase": "plan_synth"
+                    }
+                }
+            },
+            {
+                "type": "skill",
+                "name": "plan-synth-oe-seed-2",
+                "skill": "plan_synth",
+                "args": [
+                    "--refined-channel",
+                    "ctl.task.refined",
+                    "--telemetry-window-s",
+                    "8",
+                    "--out-channel",
+                    "ctl.task.plan",
+                    "--timeout",
+                    "120"
+                ],
+                "timeout_s": 150.0
+            },
+            {
+                "type": "skill",
+                "name": "evaluate-pre-task",
+                "skill": "harness",
+                "args": [
+                    "evaluate",
+                    "capture",
+                    "--stage",
+                    "pre_task",
+                    "--step",
+                    "after_plan_synth"
+                ],
+                "timeout_s": 10.0
+            },
+            {
+                "type": "bus_emit",
+                "name": "ctl.base_explore.set.off-pre-exec",
+                "channel": "ctl.base_explore.set",
+                "payload": {
+                    "mode": "off",
+                    "source": "per_attempt_v2",
+                    "note": "stop base explore before executing the synthesized plan"
+                }
+            },
+            {
+                "type": "selector",
+                "name": "execute-or-timeout",
+                "children": [
+                    {
+                        "type": "bus_wait",
+                        "name": "wait-task-complete",
+                        "channel": "ctl.task.complete",
+                        "timeout_ticks": 1500
+                    },
+                    {
+                        "type": "always_success",
+                        "name": "execute-timeout-fallback"
+                    }
+                ]
+            },
+            {
+                "type": "skill",
+                "name": "inspect-result",
+                "skill": "inspect_scene",
+                "args": [
+                    "--mode",
+                    "verify",
+                    "--timeout",
+                    "5.0"
+                ],
+                "timeout_s": 20.0
+            },
+            {
+                "type": "skill",
+                "name": "evaluate-post-task",
+                "skill": "harness",
+                "args": [
+                    "evaluate",
+                    "capture",
+                    "--stage",
+                    "post_task",
+                    "--step",
+                    "after_inspect_scene"
+                ],
+                "timeout_s": 10.0
+            },
+            {
+                "type": "skill",
+                "name": "evaluate-final-manifest",
+                "skill": "harness",
+                "args": [
+                    "evaluate",
+                    "finalize"
+                ],
+                "timeout_s": 10.0
+            },
+            {
+                "type": "bus_emit",
+                "name": "evt.attempt.result_spoken",
+                "channel": "evt.log",
+                "payload": {
+                    "tier": "low",
+                    "agent": "per_attempt_v2",
+                    "event": "attempt.result",
+                    "level": "info",
+                    "data": {
+                        "phase": "awaiting_feedback",
+                        "spoken": "Attempt complete. Say try again, next, or stop."
+                    }
+                }
+            },
+            {
+                "type": "selector",
+                "name": "feedback-or-default-retry",
+                "children": [
+                    {
+                        "type": "bus_wait",
+                        "name": "wait-voice-feedback",
+                        "channel": "ctl.voice.feedback",
+                        "timeout_ticks": 200
+                    },
+                    {
+                        "type": "always_success",
+                        "name": "no-feedback-default-retry"
+                    }
+                ]
+            },
+            {
+                "type": "bus_emit",
+                "name": "evt.attempt.done",
+                "channel": "evt.log",
+                "payload": {
+                    "tier": "low",
+                    "agent": "per_attempt_v2",
+                    "event": "attempt.done",
+                    "level": "info",
+                    "data": {
+                        "note": "v2: outer retry decorator decides whether to loop"
+                    }
+                }
+            }
+        ]
+    }
 }

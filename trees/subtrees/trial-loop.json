@@ -1,41 +1,106 @@
 {
-  "version": 1,
-  "tree_id": "subtree/trial-loop/v6-explore-first",
-  "description": "Trial loop wrapping the per-attempt explore-first subtree. Each trial iteration opens a trial, runs up to 8 per-attempt cycles. v2 of per_attempt explores immediately, refines via prompt_refine (OE seed 1), synthesizes via plan_synth (OE seed 2 fed by explore telemetry), executes, inspect_scenes, waits on high-postmortem's evt.postmortem.complete, then bus_waits on ctl.voice.feedback (silence=retry, next/success/abandon=exit). After the inner cycle exits, closes the trial. Wrapped in retry(n=3): three trials per run before the outer parallel can terminate.",
-  "root": {
-    "type": "retry",
-    "name": "trial-loop-retry",
-    "n": 3,
-    "child": {
-      "type": "sequence",
-      "name": "trial-iter",
-      "children": [
-        {"type": "bus_emit", "name": "trial-start", "channel": "ctl.trial.start",
-         "payload": {"exp_id": "bt-default",
-                     "skill": "per_attempt",
-                     "skill_version": "subtree/per_attempt/v2",
-                     "conditions": {"source": "trial-loop",
-                                    "tree": "trial-loop/v6-explore-first"},
-                     "timeout_s": 900}},
-        {"type": "bus_emit", "name": "trial-go", "channel": "ctl.trial.go",
-         "payload": {"source": "trial-loop"}},
-        {"type": "retry",
-         "name": "per-attempt-cycle-cap",
-         "n": 8,
-         "child": {
-           "type": "subtree",
-           "name": "per-attempt",
-           "path": "per_attempt_v2.json"
-         }},
-        {"type": "bus_emit", "name": "trial-stop", "channel": "ctl.trial.stop",
-         "payload": {"source": "trial-loop",
-                     "outcome": "success",
-                     "reason": "per_attempt_cycle_capped_or_operator_exit"}},
-        {"type": "bus_emit", "name": "episode-close-req", "channel": "evt.log",
-         "payload": {"tier": "low", "agent": "trial-loop", "event": "trial.iter.end",
-                     "level": "info",
-                     "data": {"result": "ok"}}}
-      ]
+    "version": 1,
+    "tree_id": "subtree/trial-loop/v6-explore-first",
+    "description": "Trial loop wrapping the per-attempt explore-first subtree. Each trial iteration opens a trial, pauses briefly so log/bag consumers catch ctl.trial.start, runs up to 8 per-attempt cycles, then closes the trial. high-postmortem is triggered by ctl.trial.stop, so this tree waits for evt.postmortem.complete after stop before publishing ctl.trial.result. Wrapped in retry(n=3): three trials per run before the outer parallel can terminate.",
+    "root": {
+        "type": "retry",
+        "name": "trial-loop-retry",
+        "n": 3,
+        "child": {
+            "type": "sequence",
+            "name": "trial-iter",
+            "children": [
+                {
+                    "type": "bus_emit",
+                    "name": "trial-start",
+                    "channel": "ctl.trial.start",
+                    "payload": {
+                        "exp_id": "bt-default",
+                        "skill": "per_attempt",
+                        "skill_version": "subtree/per_attempt/v2",
+                        "conditions": {
+                            "source": "trial-loop",
+                            "tree": "trial-loop/v6-explore-first",
+                            "skip_high_planner": true
+                        },
+                        "skip_high_planner": true,
+                        "timeout_s": 900
+                    }
+                },
+                {
+                    "type": "wait_seconds",
+                    "name": "pace-after-trial-start",
+                    "seconds": 1.0
+                },
+                {
+                    "type": "bus_emit",
+                    "name": "trial-go",
+                    "channel": "ctl.trial.go",
+                    "payload": {
+                        "source": "trial-loop"
+                    }
+                },
+                {
+                    "type": "retry",
+                    "name": "per-attempt-cycle-cap",
+                    "n": 8,
+                    "child": {
+                        "type": "subtree",
+                        "name": "per-attempt",
+                        "path": "per_attempt_v2.json"
+                    }
+                },
+                {
+                    "type": "bus_emit",
+                    "name": "trial-stop",
+                    "channel": "ctl.trial.stop",
+                    "payload": {
+                        "source": "trial-loop",
+                        "outcome": "success",
+                        "reason": "per_attempt_cycle_capped_or_operator_exit"
+                    }
+                },
+                {
+                    "type": "selector",
+                    "name": "postmortem-or-timeout",
+                    "children": [
+                        {
+                            "type": "bus_wait",
+                            "name": "wait-postmortem-complete",
+                            "channel": "evt.postmortem.complete",
+                            "timeout_ticks": 900
+                        },
+                        {
+                            "type": "always_success",
+                            "name": "postmortem-timeout-fallback"
+                        }
+                    ]
+                },
+                {
+                    "type": "bus_emit",
+                    "name": "trial-result",
+                    "channel": "ctl.trial.result",
+                    "payload": {
+                        "source": "trial-loop",
+                        "outcome": "success",
+                        "reason": "trial_closed_postmortem_observed_or_timed_out"
+                    }
+                },
+                {
+                    "type": "bus_emit",
+                    "name": "episode-close-req",
+                    "channel": "evt.log",
+                    "payload": {
+                        "tier": "low",
+                        "agent": "trial-loop",
+                        "event": "trial.iter.end",
+                        "level": "info",
+                        "data": {
+                            "result": "ok"
+                        }
+                    }
+                }
+            ]
+        }
     }
-  }
 }

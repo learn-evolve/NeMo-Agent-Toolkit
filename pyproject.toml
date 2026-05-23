@@ -1,52 +1,85 @@
 [project]
 name = "learning-harness"
-version = "0.1.0"
-description = "Bootstrap + bus contracts for ~/skills and ~/agents on the marswhite jetson."
-requires-python = ">=3.10"
+version = "0.2.0"
+description = "Robot continual-learning harness, rebuilt on the NVIDIA NeMo Agent Toolkit skeleton."
 readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Maurice Project" }]
 
-# Shared deps for ~/skills/* and ~/agents/* (and ~/.learning-harness/pylib/).
-# Skills/agents import these libraries directly — there is no installable
-# harness_* package (pylib/harness/ lives on PYTHONPATH; see AGENTS.md).
-#
-# Lower bounds only; uv.lock pins the exact resolved versions per machine.
+# The root project has no source of its own. All code lives in the
+# packages/ workspace below. Installing the root pulls every package in
+# editable mode plus the NAT framework with the extras we use.
 dependencies = [
-    "redis>=5.0",
-    "anthropic>=0.40",
-    "httpx>=0.27",
-    "huggingface_hub>=0.24",
-    "h5py>=3.10",
-    "pyyaml>=6.0",
-    "pydantic>=2.0",
-    # Capped below 2.0 because opencv-python<4.10 wheels are built against
-    # the NumPy 1.x ABI; with numpy>=2 `import cv2` fails at runtime.
-    "numpy>=1.24,<2",
-    # Behavior tree engine — used by behavior-tree-runner and any orchestration tree
-    # authored under ~/.learning-harness/trees/. Pure Python,
-    # no ROS dep. py_trees_ros is intentionally NOT pinned here — add it
-    # only when a leaf actually needs to call into ros2_ws/src/cloud as a
-    # ROS2 action client.
-    "py_trees>=2.4",
-    "jsonschema>=4.0",
-    # vlm_depth_guide + data-harvester open frames via OpenCV. Matches
-    # the host system's python3-opencv apt package version envelope.
-    "opencv-python>=4.5,<4.10",
+    "harness-core",
+    "harness-workflows",
+    "harness-registry",
+    "harness-oe",
+    "harness-eval",
+    "harness-cli",
 ]
 
-[dependency-groups]
-# `uv sync --group dev` installs these on top of the default deps.
+[project.optional-dependencies]
+# Standard developer install: every package + dev tools + the NAT extras
+# we actually use today (langchain agent control flow, profiler, phoenix,
+# eval, atif trajectory format).
 dev = [
-    "lark>=1.3.1",
+    "harness-test",
+    "nvidia-nat[langchain,profiler,phoenix,eval,atif]",
     "pytest>=8.0",
+    "pytest-asyncio>=0.23",
     "ruff>=0.5",
 ]
 
+[dependency-groups]
+docs = [
+    "myst-parser~=4.0",
+    "sphinx~=8.2",
+    "sphinx-copybutton>=0.5",
+    "sphinx_design~=0.6",
+    "sphinx-mermaid",
+    "sphinx-reredirects~=1.1",
+]
+
 [tool.uv]
-# Skills and agents are invoked directly from ~/skills/<name>/skill.py and
-# ~/agents/<name>/agent.py — they are not installed as console_scripts. The
-# project itself has no Python package source, so disable the build step.
+managed = true
 package = false
 
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+# Path-based sources for our own packages (editable workspace).
+harness-core      = { workspace = true }
+harness-workflows = { workspace = true }
+harness-registry  = { workspace = true }
+harness-oe        = { workspace = true }
+harness-eval      = { workspace = true }
+harness-cli       = { workspace = true }
+harness-test      = { workspace = true }
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["pylib"]
+testpaths = ["packages/*/tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+extend-ignore = [
+    "E501",  # line length handled by formatter
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = [
+    "harness_core",
+    "harness_workflows",
+    "harness_registry",
+    "harness_oe",
+    "harness_eval",
+    "harness_cli",
+    "harness_test",
+]

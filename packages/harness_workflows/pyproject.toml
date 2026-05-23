@@ -1,0 +1,24 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=64"]
+
+[project]
+name = "harness-workflows"
+version = "0.2.0"
+description = "NAT workflows ported from the previous /home/jetson1/agents/* plus the two new reasoning threads (live_replanner, experiment_rewriter)."
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "harness-core",
+    "anthropic>=0.40",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    # NAT extras (langchain control flow, profiler) pulled at workspace
+    # dev install; declared here as the contract for downstream consumers.
+    # "nvidia-nat[langchain,profiler] >= 1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness_workflows*"]

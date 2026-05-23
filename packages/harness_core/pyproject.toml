@@ -1,0 +1,24 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=64"]
+
+[project]
+name = "harness-core"
+version = "0.2.0"
+description = "Bus, NAT bridge, contracts, BT observer, and logging for the harness."
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "redis>=5.0",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "h5py>=3.10",
+    "jsonschema>=4.0",
+    # NAT is imported by the bridge to translate Redis envelopes into
+    # NAT workflow invocations. Pulled at workspace dev install.
+    # "nvidia-nat[langchain] >= 1.0",  # added in Phase 1 once bridge lands
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness_core*"]

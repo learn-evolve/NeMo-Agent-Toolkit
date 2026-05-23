@@ -1,0 +1,26 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=64"]
+
+[project]
+name = "harness-cli"
+version = "0.2.0"
+description = "`harness` command-line: up / down / ingest / oe / eval / registry."
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "harness-core",
+    "harness-workflows",
+    "harness-registry",
+    "harness-oe",
+    "harness-eval",
+    "click>=8.1",
+    "rich>=13.0",
+]
+
+[project.scripts]
+harness = "harness_cli.main:cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness_cli*"]

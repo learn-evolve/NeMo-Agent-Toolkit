@@ -1,103 +1,88 @@
-# AGENTS.md — learning-harness
+# AGENTS.md — coding-agent rules for `.learning-harness`
 
-This directory is **pure infrastructure**. It contains bootstrap scripts, env
-plumbing, bus contracts, vendored upstream code, and per-trial run dirs. It
-ships **no skill or agent content of its own**.
+This repository is being rewritten on the NVIDIA NeMo Agent Toolkit (NAT)
+skeleton. The migration is tracked in
+[docs/source/architecture/two-thread-reasoning.md](docs/source/architecture/two-thread-reasoning.md)
+and the cursor plan
+`/home/jetson1/.cursor/plans/purge_and_rewrite_.learning-harness_on_nat_skeleton_*.plan.md`.
 
-Layout (see `README.md` for details):
+If you are a coding agent reading this, internalize the four sections below
+before touching code.
 
-| Path        | Purpose                                                      |
-| ----------- | ------------------------------------------------------------ |
-| `bin/`      | CLIs (`harness`, `llm-shim`, `hf_push.py`, `test-cycle`)  |
-| `shlib/`    | sourced bash helpers (`common.sh`, `shell.sh`)               |
-| `cmd/`      | subcommand dispatchers (`install/`, `learn/`, `refs/`, `stack/`) |
-| `pylib/`    | python package on PYTHONPATH — `harness.{narration,validators,…}` |
-| `contracts/`| bus schemas + YAML (events, routes, channels, *.schema.json) |
-| `oe/`| harness-authored OpenEvolve programs (`plan/`, `stuck/`)     |
-| `vendor/`   | vendored upstream clones (openevolve, act, graspgen, …)      |
-| `state/`    | mutable runtime state (logs, snapshots, secrets, pids)       |
-| `runs/`     | per-trial output dirs (owned by `log-stream` skill)          |
+## 1. Scope boundary
 
-Skills and agents live OUTSIDE this tree:
+This rewrite is `.learning-harness/` only. Do NOT modify:
 
-| Kind   | Path                          | Git repo                          |
-| ------ | ----------------------------- | --------------------------------- |
-| Skills | `~/skills/<name>/`            | `${HARNESS_BOT_COLOR}-skills`     |
-| Agents | `~/agents/<name>/`            | `${HARNESS_BOT_COLOR}-agents`     |
+- `/home/jetson1/skills/*` (43 runtime skills, owned externally)
+- `/home/jetson1/agents/*` (6 process-supervised agents, owned externally)
+- `/home/jetson1/innate-os/*` (the robot OS and ROS bridges)
 
-The harness exposes them to the installed CLIs by symlink:
+The one allowed cross-boundary touch is adding `evt.bt.tick` /
+`evt.bt.leaf.transition` emit calls inside
+`/home/jetson1/skills/behavior-tree-runner/skill.py` once Phase 3 starts —
+and only with user confirmation. Until then, derive BT state from
+existing `evt.attempt.*` events inside `harness_core.bt_observer`.
+
+## 2. Wire contract preservation
+
+These external interfaces are FROZEN. New code reads them; new code
+does not invent new shapes for the same intent.
+
+- **Redis channel names** (every `ctl.*`, `obs.*`, `evt.*`, `act.*`,
+  `ctl.agent.<name>.invoke`/`.buffer`). Source of truth lives in
+  `_legacy/contracts/{channels,routes,events}.yaml` until Phase 1
+  ports it into `packages/harness_core/src/harness_core/contracts/`.
+- **BT JSON tree format** (`_legacy/contracts/bt.schema.json`). Trees
+  under `trees/*.json` remain valid and unmodified.
+- **`ctl.agent.<name>.invoke` envelope** `{channel, payload}` — external
+  agents in `/home/jetson1/agents/*` still publish/subscribe these
+  channels until Phase 2 cuts traffic over.
+- **`runs/<exp>/<trial>/` layout** (episode.h5 + 8 JSONL sidecars).
+- **OE project layouts** under `oe/<project>/` (moved to
+  `packages/harness_oe/src/harness_oe/projects/` in Phase 3 without
+  changing their internal shape).
+- **All env vars** from the previous `env.sh` (relocated in Phase 1).
+- **`harness` CLI verb surface** (`up`, `down`, `oe run`, `ingest`,
+  `learn`, ...) — reimplemented in `packages/harness_cli/`.
+
+## 3. Layout
 
 ```
-~/.codex/skills/shared  -> ~/skills          # via cmd/refs/link.sh
-~/.codex/agents         -> ~/agents          # via cmd/refs/link.sh
-~/.openclaw/plugin-skills/shared -> ~/skills
-~/.openclaw/agents/shared        -> ~/agents
+.learning-harness/
+  packages/             # NAT-style monorepo (7 packages)
+    harness_core/       # bus, bridge, contracts, bt_observer, logging
+    harness_workflows/  # NAT workflows (live_replanner, experiment_rewriter, planner, postmortem, corrector, skill_author, skill_tester, narrator)
+    harness_registry/   # SQLite catalog of rewrite proposals + promotion
+    harness_oe/         # OpenEvolve runner + projects
+    harness_eval/       # trial -> ATIF + harness eval CLI
+    harness_cli/        # `harness` command
+    harness_test/       # shared pytest fixtures
+  examples/             # NAT-style per-pattern reference configs
+  docs/source/          # Sphinx-style docs; architecture/ is the SSOT
+  agent_skills/         # coding-agent markdown guidance (renamed from NAT's skills/)
+  trees/                # BT JSON; proposed/ and promoted/ for rewriter
+  scripts/              # bootstrap helpers
+  ci/                   # lint/test/format
+  contracts/            # NEW Pydantic-validated wire contracts (mirror of _legacy)
+  conftest.py
+  pyproject.toml        # workspace root (uv workspace)
+  harness.code-workspace
+  _legacy/              # purged in Phase 5; reference only
+  trees/, oe/, runs/, state/, systemd/, datasets/, vendor/  # preserved
 ```
 
-`~/innate-os` is the application that **calls** those skills and agents. The
-harness references it directly through `INNATE_OS_ROOT` / `INNATE_OS_DIR`
-env vars (see `docs/getting-started.md`). Do NOT mount it inside this tree;
-there must be no `~/.learning-harness/innate-os` symlink or directory.
+## 4. Migration order
 
-## Rules for working in this repo
+Follow the phased order; do not jump ahead.
 
-1. **Do NOT add skill or agent code under `.learning-harness/`.** New skills go
-   under `~/skills/<name>/`; new agents go under `~/agents/<name>/`. The
-   harness only contains the scripts that find, link, and orchestrate them.
+| Phase | What lands | What still uses _legacy |
+|-------|------------|-------------------------|
+| 0     | Skeleton, pyproject workspace, docs | Everything runs from _legacy |
+| 1     | harness_core (bus/bridge/contracts/bt_observer/logging) + harness_cli | External skills still talk to _legacy bridge |
+| 2     | harness_workflows ports + bridge cut-over | _legacy/agents stopped one at a time |
+| 3     | live_replanner + experiment_rewriter + harness_registry + promotion gate | _legacy stuck/plan OE projects relocated |
+| 4     | harness_eval + Phoenix exporter + LLM budgets | — |
+| 5     | Delete _legacy/; tag nat-rewrite-complete | — |
 
-2. **Do NOT add harness skill or agent code under `~/innate-os/`.** Innate-os is
-   the robot OS. Its `skills/` and `agents/` directories hold working robot
-   primitives (`arm_move_to_xyz.py`, `chess_agent.py`, …), and the harness may
-   call those primitives directly while running trials. Keep new harness skills
-   in `~/skills`, but small targeted rewrites to `~/innate-os/skills` are
-   allowed when a primitive is stuck or needs a local fix.
-
-3. **Scaffold with the harness CLI** so the layout is consistent:
-   ```sh
-   harness skills new <name>          # creates ~/skills/<name>/{SKILL.md,skill.py,success/,failure/}
-   harness agents-share new <name>    # creates ~/agents/<name>/{AGENT.md,agent.py,prompts/,tools/,success/,failure/}
-   ```
-
-4. **`cmd/` scripts are thin dispatchers.** Keep heavy logic out of bash; put
-   it in the skill/agent it dispatches to. Each `cmd/` script should be
-   readable in one screen.
-
-5. **State that survives across runs** lives in `state/` (PIDs, logs,
-   snapshots, secrets). State that belongs to one trial lives in `runs/<id>/`
-   and is owned by the `log-stream` skill — nothing else writes there.
-
-6. **Refs and mounts are read-only.** `vendor/` is force-synced from upstream
-   by `harness refs sync`; `~/innate-os` is referenced via env vars, not
-   mounted into this tree. Local edits to either will be lost or will leak
-   into the wrong repo.
-
-7. **Haiku/low-cost stuck recovery may make small code rewrites.** When a
-   stuck task has enough evidence of a local bug, the Haiku path or another
-   low-cost rewrite loop may propose or apply narrow, testable edits to
-   `~/skills/<name>/` or to the called primitive under `~/innate-os/skills`.
-   Keep those edits tied to the observed failure.
-
-## Per-skill eval framework
-
-1. **Every new skill MUST ship `eval/scenarios.yaml` + `eval/expected.yaml`.**
-   `high-skill-author` enforces this — a skill landed without an eval starter
-   fails the inventory gate and will be rejected by `harness doctor`.
-
-2. **`~/skills/_skill_eval` is the canonical evaluator.** Per-skill `eval.py`
-   overrides are RARE. Do not write one unless the scenario truly cannot be
-   expressed as a `scenarios.yaml` + `expected.yaml` pair (e.g. it needs
-   hardware-conditional branching or custom frame scoring). See
-   `docs/RECOMMENDATIONS.md` for the decision rule.
-
-3. **Every eval run appends one record to `~/skills/<name>/lessons.jsonl`** —
-   pass/fail, scenario id, and the diff between expected and observed bus
-   trace. The mid-corrector reads `lessons.jsonl` on each tick.
-
-4. **If `HARNESS_HF_OFF=0`, the run also pushes to HuggingFace** with a
-   manifest keyed by ISO datetime (see
-   `contracts/hf_eval_manifest.schema.json`). Set `HARNESS_HF_OFF=1` to skip
-   the push (default off-device; on by default on the Jetson).
-
-See `README.md` for the layout overview, `docs/INTERFACING.md` for the
-bus/contract surface, `docs/LOOP.md` for how the eval cycle fits the larger
-loop, and `docs/RECOMMENDATIONS.md` for design notes.
+When in doubt, read `docs/source/architecture/` and the active plan
+file under `/home/jetson1/.cursor/plans/`.

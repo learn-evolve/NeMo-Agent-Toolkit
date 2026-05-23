@@ -1,0 +1,20 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=64"]
+
+[project]
+name = "harness-test"
+version = "0.2.0"
+description = "Shared pytest fixtures, fake Redis, and trial-replay helpers used by every harness_* test suite."
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "harness-core",
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "fakeredis>=2.20",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness_test*"]

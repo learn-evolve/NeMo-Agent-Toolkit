@@ -1,0 +1,18 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=64"]
+
+[project]
+name = "harness-oe"
+version = "0.2.0"
+description = "OpenEvolve integration: harness_oe.runner exposes `harness oe run` as an awaitable NAT function."
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "harness-core",
+    "pyyaml>=6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["harness_oe*"]

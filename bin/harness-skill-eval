@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""harness-skill-eval — per-skill evaluation driver.
+
+Thin Python wrapper around `~/skills/_skill_eval/skill.py`. Lets the
+harness CLI call into the meta-skill without baking subcommand parsing
+into the bash dispatcher.
+
+Subcommands:
+  run <skill>            run eval for one skill
+  all                    run eval for every ~/skills/<name>/eval/ that exists
+  list                   list past runs under runs/_skill_eval/
+  report <skill> <ts>    re-render report.md for one past run
+
+Lives in $HARNESS_ROOT/bin so it inherits the harness PATH wiring.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HARNESS_ROOT = Path(
+    os.environ.get("HARNESS_ROOT") or (Path.home() / ".learning-harness")
+)
+SKILLS_ROOT = Path(
+    os.environ.get("HARNESS_SKILLS_ROOT") or (Path.home() / "skills")
+)
+META_SKILL = SKILLS_ROOT / "_skill_eval" / "skill.py"
+
+
+def _ensure_meta() -> None:
+    if not META_SKILL.is_file():
+        sys.stderr.write(
+            f"harness-skill-eval: meta-skill missing at {META_SKILL}\n"
+        )
+        raise SystemExit(2)
+
+
+def _invoke(argv: list[str]) -> int:
+    """Invoke the meta-skill as a subprocess so its narration goes to
+    its own stderr unfiltered."""
+    env = dict(os.environ)
+    pylib = str(HARNESS_ROOT / "pylib")
+    env["PYTHONPATH"] = pylib + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else ""
+    )
+    env["HARNESS_ROOT"] = str(HARNESS_ROOT)
+    cmd = ["python3", str(META_SKILL), *argv]
+    proc = subprocess.run(cmd, env=env, check=False)
+    return int(proc.returncode)
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    _ensure_meta()
+    extra = []
+    if args.scenarios:
+        extra += ["--scenarios", args.scenarios]
+    if args.out:
+        extra += ["--out", args.out]
+    if args.no_llm:
+        extra.append("--no-llm")
+    return _invoke(["run", args.target, *extra])
+
+
+def cmd_all(_args: argparse.Namespace) -> int:
+    _ensure_meta()
+    if not SKILLS_ROOT.is_dir():
+        sys.stderr.write(f"harness-skill-eval: skills root missing: {SKILLS_ROOT}\n")
+        return 2
+    targets: list[str] = []
+    for child in sorted(SKILLS_ROOT.iterdir()):
+        if not child.is_dir():
+            continue
+        scen = child / "eval" / "scenarios.yaml"
+        if scen.is_file():
+            targets.append(child.name)
+    if not targets:
+        print(f"(no skills with eval/scenarios.yaml under {SKILLS_ROOT})")
+        return 0
+    failures = 0
+    for name in targets:
+        print(f"--- {name} ---", flush=True)
+        rc = _invoke(["run", name])
+        if rc != 0:
+            failures += 1
+    print(f"\n{len(targets)} skill(s) evaluated, {failures} non-zero exit")
+    return 0 if failures == 0 else 1
+
+
+def cmd_list(_args: argparse.Namespace) -> int:
+    _ensure_meta()
+    return _invoke(["list"])
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    _ensure_meta()
+    return _invoke(["report", args.target, args.ts])
+
+
+def build_argparser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="harness-skill-eval",
+        description="Per-skill evaluation driver. See "
+                    "~/skills/_skill_eval/SKILL.md for full docs.",
+    )
+    sub = ap.add_subparsers(dest="sub", required=True)
+
+    p_run = sub.add_parser("run", help="run eval for one skill")
+    p_run.add_argument("target", help="skill name under ~/skills/")
+    p_run.add_argument("--scenarios", default=None,
+                       help="override scenarios.yaml path")
+    p_run.add_argument("--out", default=None, help="override output dir")
+    p_run.add_argument("--no-llm", action="store_true", default=True,
+                       help="never call the llm-shim (default)")
+    p_run.set_defaults(func=cmd_run)
+
+    p_all = sub.add_parser("all", help="run eval for every skill with eval/")
+    p_all.set_defaults(func=cmd_all)
+
+    p_ls = sub.add_parser("list", help="list past per-skill eval runs")
+    p_ls.set_defaults(func=cmd_list)
+
+    p_rep = sub.add_parser("report",
+                           help="re-render report.md for a past run")
+    p_rep.add_argument("target", help="skill name")
+    p_rep.add_argument("ts", help="timestamp directory")
+    p_rep.set_defaults(func=cmd_report)
+
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    ap = build_argparser()
+    args = ap.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

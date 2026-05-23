@@ -40,6 +40,7 @@ commands:
   episode <sub>           manual HF push for a trial:    close <trial-dir>
   evaluate <sub>          stage evaluator:               capture | finalize
   eval <sub>              end-to-end eval framework:     e2e | report | list
+  skill-eval <sub>        per-skill eval framework:      run | all | list | report
   ingest <sub>            LLM-ingestion bundler:         bundle | bundle-all | submit
   hf <sub>                unified HF push:               trial | skill | experiment | messages
   reset                   request bot reset + snapshot to state/snapshots/
@@ -99,6 +100,7 @@ case "$cmd" in
   episode) exec bash "$CMD/learn/episode.sh" "$@" ;;
   evaluate) exec bash "$CMD/learn/evaluate.sh" "$@" ;;
   eval) exec bash "$CMD/learn/eval.sh" "$@" ;;
+  skill-eval) exec bash "$CMD/learn/skill_eval.sh" "$@" ;;
   ingest) exec bash "$CMD/learn/ingest.sh" "$@" ;;
   reset)   exec bash "$CMD/learn/reset.sh" "$@" ;;
   observe) exec bash "$CMD/learn/observe.sh" "$@" ;;

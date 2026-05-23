@@ -1,8 +1,9 @@
-# Corrector — currently a stub leaf. Phase 3 wires this as a
-# `reasoning_agent` subagent of experiment_rewriter.
+base: ../../shared/configs/base.yml
 
 functions:
-  corrector_stub: { _type: corrector_stub }
+  corrector_stub:
+    _type: corrector_stub
+    system_prompt: file://../../shared/prompts/mid_correct_retry.txt
 
 workflow:
   _type: sequential_executor

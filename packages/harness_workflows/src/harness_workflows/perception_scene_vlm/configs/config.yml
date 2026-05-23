@@ -1,6 +1,9 @@
+base: ../../shared/configs/base.yml
+
 functions:
   perception_scene_vlm:
     _type: perception_scene_vlm
+    system_prompt: file://../../shared/prompts/perception_scene_vlm.txt
 
 workflow:
   _type: sequential_executor

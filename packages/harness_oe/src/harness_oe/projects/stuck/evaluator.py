@@ -15,7 +15,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 CONTEXT_DIR = (
     Path(__file__).resolve().parent / "context"
 )  # the bundle dropped by oe_gather_context.py

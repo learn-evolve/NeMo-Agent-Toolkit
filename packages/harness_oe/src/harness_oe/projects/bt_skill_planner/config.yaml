@@ -1,0 +1,8 @@
+name: bt_skill_planner
+description: Plan modular behavior trees and small reusable skills for pick/place tasks.
+objective: Maximize modularity, reuse existing robot skills, and prefer perception pipelines that flow image -> segmentation mask -> depth -> grasp path -> verification.
+iterations_default: 4
+artifacts:
+  - behavior_tree_json
+  - optional_skill_specs
+  - eval_plan

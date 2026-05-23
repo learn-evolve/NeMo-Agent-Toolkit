@@ -1,9 +1,8 @@
-"""Stub leaf for the live replanner.
+"""Latency-budgeted live replanner leaf.
 
-Phase 3 swaps this for a real `reasoning_agent` over a fast nano LLM
-guarded by `timeout_middleware`. The stub deterministically emits a
-no-op `ctl.plan.amend` so the workflow can be loaded and the bridge
-can be tested end-to-end.
+The default implementation deterministically emits a no-op
+``ctl.plan.amend`` so the workflow can be loaded and the bridge can be
+tested end-to-end.
 """
 
 from __future__ import annotations

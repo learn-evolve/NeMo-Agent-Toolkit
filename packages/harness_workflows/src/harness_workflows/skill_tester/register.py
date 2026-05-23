@@ -1,4 +1,4 @@
-"""Phase 1b stub for skill_tester."""
+"""Evaluator / skill tester NAT component."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from nat.data_models.function import FunctionBaseConfig
 
 
 class SkillTesterStubConfig(FunctionBaseConfig, name="skill_tester_stub"):
-    pass
+    system_prompt: str = ""
 
 
 @register_function(
@@ -21,9 +21,17 @@ class SkillTesterStubConfig(FunctionBaseConfig, name="skill_tester_stub"):
     framework_wrappers=[LLMFrameworkEnum.LANGCHAIN],
 )
 async def register_skill_tester_stub(
-    _config: SkillTesterStubConfig, _builder: Builder
+    config: SkillTesterStubConfig, _builder: Builder
 ) -> AsyncIterator[FunctionInfo]:
     async def _test(input_message: str) -> str:
-        return json.dumps({"eval": "stub", "passed": True, "preview": input_message[:240]}, sort_keys=True)
+        return json.dumps(
+            {
+                "eval": "stub",
+                "passed": True,
+                "prompt_loaded": bool(config.system_prompt),
+                "preview": input_message[:240],
+            },
+            sort_keys=True,
+        )
 
     yield FunctionInfo.from_fn(_test, description="Stub skill tester.")

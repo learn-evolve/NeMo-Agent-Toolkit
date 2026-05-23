@@ -6,11 +6,11 @@ in. Read this before writing anything that "looks like an orchestration
 helper" — odds are NAT already ships it. If it doesn't, prefer a thin
 wrapper over a from-scratch implementation.
 
-All NAT paths below are relative to the upstream checkout at
-`/tmp/nemo-agent-toolkit/`. NAT installs into our `dev` extra as
+NAT installs into our `dev` extra as
 `nvidia-nat[langchain,profiler,phoenix,eval,atif]` plus the
 `nvidia-nat-mcp`, `nvidia-nat-a2a`, and `nvidia-nat-opentelemetry`
-sibling packages. **LangGraph 1.0.5+ is pulled transitively via
+packages. The vendored checkout, when present, is reference-only and is
+not a workspace dependency. **LangGraph 1.0.5+ is pulled transitively via
 `nvidia-nat-langchain`** — every agent under
 `packages/nvidia_nat_langchain/src/nat/plugins/langchain/agent/` is a
 compiled `langgraph.StateGraph` under the hood, and our `planner` /
@@ -25,7 +25,7 @@ Mixture-of-Agents but corrected for vision: the first proposer is
 is a slower reasoning LLM. They all run concurrently under
 `parallel_executor`; a `chat_completion`-style aggregator fuses the
 three blocks into a single `PlanResponse`. See
-[`packages/harness_workflows/planner/configs/config.yml`](../../../packages/harness_workflows/planner/configs/config.yml)
+[`packages/harness_workflows/src/harness_workflows/planner/configs/config.yml`](../../../packages/harness_workflows/src/harness_workflows/planner/configs/config.yml)
 and `planner/register.py` for the wiring. The Codex proposer shells
 out to `codex --yolo -p "...goal..."` and treats stdout as the scene
 description + skill chain proposal.
@@ -136,7 +136,7 @@ configured via the workflow YAML. Do not write `try/except + sleep`.
 
 | NAT surface | Our usage |
 |-------------|-----------|
-| `nvidia-nat-opentelemetry` (`packages/nvidia_nat_opentelemetry/`) | OTel exporter sidecar in Phase 4; reads the IntermediateStep stream. |
+| `nvidia-nat-opentelemetry` (`packages/nvidia_nat_opentelemetry/`) | OTel exporter sidecar; reads the IntermediateStep stream. |
 | `nvidia-nat-phoenix` (`packages/nvidia_nat_phoenix/`) | Phoenix UI export for browsing rewrite proposals. |
 | `nvidia-nat-profiler` `@track_function` (`packages/nvidia_nat_profiler/.../function_tracking.py`) | Attach to every workflow leaf for token/latency capture. |
 
@@ -152,9 +152,9 @@ configured via the workflow YAML. Do not write `try/except + sleep`.
 
 | NAT surface | Our usage |
 |-------------|-----------|
-| `nvidia-nat-a2a` server (`packages/nvidia_nat_a2a/.../server/`) | Phase 4: expose `live_replanner` and `experiment_rewriter` as A2A agents so a remote orchestrator can call them. |
-| `nvidia-nat-a2a` client (`packages/nvidia_nat_a2a/.../client/client_impl.py`) | Phase 4: register remote operator agents (Codex, Claude) as `FunctionGroup`s. |
-| `nvidia-nat-mcp` server (`packages/nvidia_nat_mcp/.../server/`) | Phase 4: expose `harness_registry` queries as MCP tools to whichever IDE/agent is consuming. |
+| `nvidia-nat-a2a` server (`packages/nvidia_nat_a2a/.../server/`) | Expose `live_replanner` and `experiment_rewriter` as A2A agents so a remote orchestrator can call them. |
+| `nvidia-nat-a2a` client (`packages/nvidia_nat_a2a/.../client/client_impl.py`) | Register remote operator agents (Codex, Claude) as `FunctionGroup`s. |
+| `nvidia-nat-mcp` server (`packages/nvidia_nat_mcp/.../server/`) | Expose `harness_registry` queries as MCP tools to whichever IDE/agent is consuming. |
 | `nvidia-nat-mcp` client | Pull in third-party MCP tools without writing wrappers. |
 
 ## 8. Plugin discovery (entry-points)
@@ -204,7 +204,7 @@ re-implements an LLM mock.
    `Workflow.run(message)`. It also subscribes to the workflow's
    IntermediateStep stream and mirrors selected events back to Redis.
 2. **Behavior tree integration.** `harness_core.bt_observer` reads
-   `evt.attempt.*` and emits the synthetic `evt.bt.tick` stream Phase 3
+   `evt.attempt.*` and emits the synthetic `evt.bt.tick` stream
    workflows consume. The BT runner skill itself is external and unchanged.
 3. **Two-thread scheduling.** `live_replanner` and `experiment_rewriter`
    are both NAT workflows, but the trigger logic + window capture +

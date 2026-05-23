@@ -15,7 +15,7 @@ upstream) and would push the same problem one layer down.
 | `ctl.*`             | any -> any       | Control commands; trial lifecycle |
 | `ctl.agent.<n>.invoke` / `.buffer` | bridge | NAT workflow invocation envelopes |
 | `evt.llm.span.<a>`  | bridge -> consumers | NAT IntermediateStep mirror (new in this rewrite) |
-| `evt.bt.*`          | runner -> harness | Per-tick / per-leaf BT events (new in Phase 3) |
+| `evt.bt.*`          | runner -> harness | Per-tick / per-leaf BT events |
 | `evt.tree.promoted` / `evt.skill.promoted` | registry -> consumers | Promotion-gate emissions |
 | `evt.rewrite.failed` | rewriter -> ops | Rejected proposals |
 | `evt.llm.budget_exceeded` | profiler -> ops | NAT budget middleware |
@@ -60,7 +60,7 @@ class InvokeEnvelope(BaseModel):
 
 External `/home/jetson1/agents/*` processes still publish/subscribe
 these channels; the new bridge takes over the subscriber role one
-agent at a time during Phase 2 cut-over.
+agent at a time during cut-over.
 
 ## Backpressure / coalescing
 
@@ -85,7 +85,7 @@ Redis pub/sub has no buffer. Two design rules follow:
 ## Retained keys for stuck-tolerant request/reply
 
 `ctl.agent.llm-leaf.{request,reply}` is the BT runner's existing
-LLM channel. Phase 2 augments it with a TTL-retained Redis key
+LLM channel. The bridge augments it with a TTL-retained Redis key
 `ctl.agent.llm-leaf.reply:<corr_id>` (60 s) so a BT runner restart
 after a pub/sub drop can still pick up an in-flight reply.
 

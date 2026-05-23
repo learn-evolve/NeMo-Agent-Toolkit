@@ -7,7 +7,6 @@ Each subpackage is one workflow. The shape inside is uniform:
       register.py           # @register_function + FunctionBaseConfig stubs
       configs/
         config.yml          # NAT YAML wiring up control_flow primitives
-      tests/                # Phase 2 - workflow-specific tests
 
 Importing this package imports each subpackage's `register` module so
 NAT's GlobalTypeRegistry picks up every @register_function and the
@@ -38,7 +37,6 @@ def _eager_register() -> None:
         try:
             import_module(f"harness_workflows.{name}.register")
         except ModuleNotFoundError:
-            # Phase 1b: not every subpackage has a register.py yet.
             continue
 
 

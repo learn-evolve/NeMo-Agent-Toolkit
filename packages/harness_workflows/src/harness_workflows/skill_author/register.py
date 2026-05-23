@@ -1,4 +1,4 @@
-"""Phase 1b stub for skill_author."""
+"""Skill author NAT component."""
 
 from __future__ import annotations
 

@@ -1,0 +1,11 @@
+defaults:
+  delta: 0.05
+  min_eval_samples: 3
+artifact_overrides:
+  tree:
+    delta: 0.10
+  skill:
+    delta: 0.05
+trigger_overrides:
+  operator:
+    delta: 0.00

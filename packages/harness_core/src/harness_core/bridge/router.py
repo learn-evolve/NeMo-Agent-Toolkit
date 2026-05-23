@@ -1,8 +1,8 @@
 """Bridge router — channel-glob -> dispatch target.
 
-Phase 1b: pure dispatch table (no Redis, no NAT). The Phase 1c
-runtime layer ``harness_core.bridge.runtime`` will wrap this with the
-actual ``redis.asyncio.PubSub`` loop + NAT ``Workflow.run`` call.
+Pure dispatch table for the Redis runtime layer. The runtime wraps this
+with the actual ``redis.asyncio.PubSub`` loop plus NAT ``Workflow.run``
+calls.
 
 This separation keeps the routing decision pure and unit-testable: the
 runtime just asks the router "given channel X, who should I dispatch

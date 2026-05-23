@@ -1,10 +1,8 @@
 # AGENTS.md — coding-agent rules for `.learning-harness`
 
-This repository is being rebuilt on the **NVIDIA NeMo Agent Toolkit (NAT)**
-skeleton. The migration is tracked in
-[docs/source/architecture/two-thread-reasoning.md](docs/source/architecture/two-thread-reasoning.md)
-and the cursor plan
-`/home/jetson1/.cursor/plans/purge_and_rewrite_.learning-harness_on_nat_skeleton_*.plan.md`.
+This repository is the **NVIDIA NeMo Agent Toolkit (NAT)** based
+learning harness. Keep it small: contracts, workflow wrappers, health,
+logging, eval/registry boundaries, and CLI glue.
 
 If you are a coding agent reading this, internalize the four sections below
 before touching code.
@@ -19,15 +17,16 @@ This rewrite is `.learning-harness/` only. Do NOT modify:
 
 The one allowed cross-boundary touch is adding `evt.bt.tick` /
 `evt.bt.leaf.transition` emit calls inside
-`/home/jetson1/skills/behavior-tree-runner/skill.py` once Phase 3 starts —
-and only with user confirmation. Until then, derive BT state from
-existing `evt.attempt.*` events inside `harness_core.bt_observer`.
+`/home/jetson1/skills/behavior-tree-runner/skill.py`, and only with
+user confirmation. Until then, derive BT state from existing
+`evt.attempt.*` events inside `harness_core.bt_observer`.
 
 ## 2. Use NAT directly — do not reinvent
 
-`/tmp/nemo-agent-toolkit/` is checked out and `nvidia-nat[langchain,profiler,
-phoenix,eval,atif,mcp]` is in the workspace `dev` extra. **Adopt its
-machinery wholesale.** The map of reusable primitives lives in
+`nvidia-nat[langchain,profiler,phoenix,eval,atif]` is installed through
+the workspace `dev` extra. The vendor checkout is reference-only and must
+not be used as a path dependency. Adopt NAT machinery directly. The map
+of reusable primitives lives in
 [docs/source/architecture/nat-primitives.md](docs/source/architecture/nat-primitives.md).
 The hard rules:
 
@@ -82,7 +81,7 @@ does not invent new shapes for the same intent.
   `trees/*.json` remain valid and unmodified.
 - **`ctl.agent.<name>.invoke` envelope** `{channel, payload}` — external
   agents in `/home/jetson1/agents/*` still publish/subscribe these
-  channels until Phase 2 cuts traffic over.
+  channels until traffic cuts over.
 - **`runs/<exp>/<trial>/` layout** (episode.h5 + 8 JSONL sidecars).
 - **OE project layouts** under
   `packages/harness_oe/src/harness_oe/projects/<project>/` (their internal
@@ -110,7 +109,6 @@ does not invent new shapes for the same intent.
     harness_test/       # shared pytest fixtures, extends nvidia-nat-test
   examples/             # NAT-style per-pattern reference configs
   docs/source/          # Sphinx-style docs; architecture/ is the SSOT
-  agent_skills/         # coding-agent markdown guidance (renamed from NAT skills/)
   trees/                # BT JSON; proposed/ and promoted/ for rewriter
   scripts/              # bootstrap helpers + test.sh
   ci/                   # lint/test/format
@@ -120,20 +118,15 @@ does not invent new shapes for the same intent.
   harness.code-workspace
 ```
 
-## 5. Migration order
+## 5. Validation bar
 
-Follow the phased order; do not jump ahead.
+Every purge or rewrite must keep this green:
 
-| Phase | What lands |
-|-------|------------|
-| 0     | Skeleton, pyproject workspace, docs, contracts/ moved out of _legacy |
-| 1a    | harness_core: bus client + Pydantic contracts + tests (DONE) |
-| 1b    | harness_core: bridge (subscribes `ctl.agent.*.invoke`, runs NAT workflow), log-stream as embedded function group, bt_observer |
-| 1c    | harness_cli: `harness` verbs as NAT CLI entry-points; smoke `harness up --with-motion` |
-| 2     | Port planner / postmortem / corrector / narrator / skill_author / skill_tester to `packages/harness_workflows/<name>/` as NAT YAML+Python; postmortem -> `parallel_executor`; staggered cut-over of `/home/jetson1/agents/*` subscribers |
-| 3     | `live_replanner` (500 ms budget, nano model, `ctl.plan.amend`) + `experiment_rewriter` (trigger_aggregator + window_capture + `harness_oe.runner`) + `harness_registry` SQLite + promotion gate + `evt.bt.tick` decision |
-| 4     | `harness_eval` ATIF converter + `nat eval` wrapper; Phoenix exporter sidecar; `contracts/llm_budgets.yaml` enforced via NAT middleware emitting `evt.llm.budget_exceeded` |
-| 5     | Full trial-loop + one promoted rewrite on new code; tag `nat-rewrite-complete` |
+```sh
+./scripts/test.sh
+```
 
-When in doubt, read `docs/source/architecture/` and the active plan
-file under `/home/jetson1/.cursor/plans/`.
+At minimum, NAT config changes must be covered by
+`packages/harness_workflows/tests/test_workflow_configs.py`, and contract
+changes must round-trip against the legacy JSON/YAML files in
+`packages/harness_core/tests/`.

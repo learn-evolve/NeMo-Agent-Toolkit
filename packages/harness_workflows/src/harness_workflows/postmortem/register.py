@@ -1,4 +1,4 @@
-"""Postmortem analyzers + aggregator (Phase 1b stubs)."""
+"""Postmortem analyzers plus aggregator."""
 
 from __future__ import annotations
 

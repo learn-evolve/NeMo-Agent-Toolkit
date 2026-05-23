@@ -21,7 +21,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 REQUIRED_SECTIONS = (
     "## Raw prompt",
     "## Refined goal",

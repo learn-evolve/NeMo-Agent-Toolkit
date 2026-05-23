@@ -1,0 +1,27 @@
+agents:
+  high_planner_bt_designer:
+    provider: codex_cli
+    latency_class: slow
+    workflow: planner
+    responsibility: Long-horizon planning and behavior-tree design.
+  mid_correct_retry:
+    provider: codex_cli
+    latency_class: medium
+    workflow: corrector
+    responsibility: Error-driven correction, retry policy, and patch proposals.
+  narrator:
+    provider: claude_haiku
+    latency_class: fast
+    workflow: narrator
+    responsibility: Concise operator-facing narration.
+  perception_scene_vlm:
+    provider: codex_cli_vlm
+    latency_class: perception
+    workflow: perception_scene_vlm
+    responsibility: Scene interpretation from camera/VLM evidence.
+  evaluator:
+    provider: codex_cli
+    latency_class: slow
+    workflow: skill_tester
+    responsibility: Parse VLM outputs and logs, score outcomes, and emit lessons.
+

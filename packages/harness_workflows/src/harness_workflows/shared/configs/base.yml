@@ -1,0 +1,11 @@
+general:
+  telemetry:
+    logging:
+      console:
+        _type: console
+        level: INFO
+      file:
+        _type: file
+        path: ./state/logs/nat-workflows.log
+        level: DEBUG
+

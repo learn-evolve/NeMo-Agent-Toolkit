@@ -17,6 +17,7 @@ dependencies = [
     "harness-oe",
     "harness-eval",
     "harness-cli",
+    "py-trees>=2.3",
 ]
 
 [project.optional-dependencies]

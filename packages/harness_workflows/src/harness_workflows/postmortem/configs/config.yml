@@ -1,9 +1,4 @@
-# Postmortem workflow — parallel analyzers + aggregator.
-#
-# Sequential[Parallel[analyzers], aggregator] per the
-# `examples/control_flow/parallel_executor` template.
-#
-# Phase 2 swaps stub leaves for real LLM-backed analyzers.
+base: ../../shared/configs/base.yml
 
 functions:
   trajectory_analyzer:    { _type: trajectory_analyzer }

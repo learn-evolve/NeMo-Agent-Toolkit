@@ -1,4 +1,4 @@
-"""Phase 1b stub for the corrector subagent."""
+"""Corrector subagent NAT component."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from nat.data_models.function import FunctionBaseConfig
 
 
 class CorrectorStubConfig(FunctionBaseConfig, name="corrector_stub"):
-    pass
+    system_prompt: str = ""
 
 
 @register_function(
@@ -21,9 +21,16 @@ class CorrectorStubConfig(FunctionBaseConfig, name="corrector_stub"):
     framework_wrappers=[LLMFrameworkEnum.LANGCHAIN],
 )
 async def register_corrector_stub(
-    _config: CorrectorStubConfig, _builder: Builder
+    config: CorrectorStubConfig, _builder: Builder
 ) -> AsyncIterator[FunctionInfo]:
     async def _correct(input_message: str) -> str:
-        return json.dumps({"branch": "corrector_stub", "preview": input_message[:240]}, sort_keys=True)
+        return json.dumps(
+            {
+                "branch": "corrector_stub",
+                "prompt_loaded": bool(config.system_prompt),
+                "preview": input_message[:240],
+            },
+            sort_keys=True,
+        )
 
     yield FunctionInfo.from_fn(_correct, description="Stub corrector branch.")

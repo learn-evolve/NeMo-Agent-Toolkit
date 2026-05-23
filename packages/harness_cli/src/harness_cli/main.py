@@ -7,14 +7,14 @@ itself into NAT's top-level `nat` click group via the
 thin wrapper that mounts those same commands into a familiar group
 so existing muscle memory keeps working.
 
-Phase 1c will replace each placeholder body with a real implementation
-that calls into `nat.runtime.loader.load_workflow` on the appropriate
-workflow YAML under `packages/harness_workflows/<name>/configs/`.
+Long-running robot verbs are still thin process boundaries, but commands
+with local deterministic implementations run directly from here.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 try:
     import click
@@ -31,6 +31,24 @@ def _phase_1c_stub(verb: str) -> int:
     return 1
 
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_SKILLS_ROOT = Path.home() / "skills"
+
+
+def _skill_eval_script(skills_root: Path = DEFAULT_SKILLS_ROOT) -> Path:
+    return skills_root / "_skill_eval" / "skill.py"
+
+
+def _run_skill_eval_subprocess(args: list[str], *, skills_root: Path = DEFAULT_SKILLS_ROOT) -> int:
+    import subprocess
+
+    script = _skill_eval_script(skills_root)
+    if not script.exists():
+        raise FileNotFoundError(f"_skill_eval entrypoint not found: {script}")
+    completed = subprocess.run([sys.executable, str(script), *args], cwd=str(REPO_ROOT), check=False)
+    return int(completed.returncode)
+
+
 if click is None:
 
     def cli() -> None:  # type: ignore[no-redef]
@@ -45,20 +63,76 @@ else:
 
     @cli.command("up")
     @click.option("--with-motion", is_flag=True, help="Also bring up maurice_bringup arm stack.")
-    def up_cmd(with_motion: bool) -> None:
+    @click.option("--dry-run", is_flag=True, help="Show what would be started without spawning processes.")
+    @click.option("--state-dir", type=click.Path(file_okay=False, path_type=str), default=None)
+    @click.option("--log-dir", type=click.Path(file_okay=False, path_type=str), default=None)
+    @click.option("--skills-root", type=click.Path(file_okay=False, path_type=str), default=None)
+    def up_cmd(with_motion: bool, dry_run: bool, state_dir: str | None, log_dir: str | None, skills_root: str | None) -> None:
         """Start the harness: bridge + log-stream + workflows."""
-        sys.exit(_phase_1c_stub("up"))
+        from harness_cli.services import (
+            DEFAULT_LOG_DIR,
+            DEFAULT_SKILLS_ROOT,
+            DEFAULT_STATE_DIR,
+            service_specs,
+            start_services,
+        )
+
+        results = start_services(
+            service_specs(with_motion=with_motion),
+            state_dir=Path(state_dir) if state_dir else DEFAULT_STATE_DIR,
+            log_dir=Path(log_dir) if log_dir else DEFAULT_LOG_DIR,
+            skills_root=Path(skills_root) if skills_root else DEFAULT_SKILLS_ROOT,
+            dry_run=dry_run,
+        )
+        for result in results:
+            suffix = f" pid={result.pid}" if result.pid is not None else ""
+            click.echo(f"{result.name}: {result.status}{suffix}")
+        if any(result.status == "missing_required" for result in results):
+            sys.exit(1)
 
     @cli.command("down")
-    def down_cmd() -> None:
+    @click.option("--state-dir", type=click.Path(file_okay=False, path_type=str), default=None)
+    @click.option("--timeout", "timeout_s", type=float, default=5.0, show_default=True)
+    def down_cmd(state_dir: str | None, timeout_s: float) -> None:
         """Tear down the harness cleanly (SIGINT all workers)."""
-        sys.exit(_phase_1c_stub("down"))
+        from harness_cli.services import DEFAULT_STATE_DIR, stop_services
+
+        results = stop_services(
+            state_dir=Path(state_dir) if state_dir else DEFAULT_STATE_DIR,
+            timeout_s=timeout_s,
+        )
+        if not results:
+            click.echo("No supervised harness services found.")
+            return
+        for result in results:
+            suffix = f" pid={result.pid}" if result.pid is not None else ""
+            click.echo(f"{result.name}: {result.status}{suffix}")
 
     @cli.command("ingest")
     @click.argument("trial_dir", required=False)
-    def ingest_cmd(trial_dir: str | None) -> None:
+    @click.option("--output", type=click.Path(dir_okay=False, path_type=str), default=None)
+    @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of a summary.")
+    def ingest_cmd(trial_dir: str | None, output: str | None, as_json: bool) -> None:
         """Convert a finished trial directory to ATIF + push to HF."""
-        sys.exit(_phase_1c_stub("ingest"))
+        import json as _json
+        from pathlib import Path
+
+        from harness_eval import ingest_trial_dir
+
+        if trial_dir is None:
+            raise click.UsageError("TRIAL_DIR is required")
+        try:
+            result = ingest_trial_dir(Path(trial_dir), output_path=Path(output) if output else None)
+        except Exception as exc:
+            raise click.ClickException(str(exc)) from exc
+        if as_json:
+            click.echo(_json.dumps(result.to_dict(), indent=2, sort_keys=True))
+        else:
+            click.echo(f"trial_id: {result.trial_id}")
+            click.echo(f"output: {result.output_path}")
+            click.echo(f"jsonl_files: {len(result.jsonl_files)}")
+            click.echo(f"bus_msg_count: {result.bus_msg_count}")
+            click.echo(f"frame_count: {result.frame_count}")
 
     @cli.command("learn")
     def learn_cmd() -> None:
@@ -72,15 +146,181 @@ else:
     @oe_grp.command("run")
     @click.argument("project")
     @click.option("--iterations", default=5, show_default=True)
-    def oe_run_cmd(project: str, iterations: int) -> None:
+    @click.option("--json", "as_json", is_flag=True, help="Emit the result artifact as JSON.")
+    def oe_run_cmd(project: str, iterations: int, as_json: bool) -> None:
         """Run OE on packages/harness_oe/src/harness_oe/projects/<project>/."""
-        sys.exit(_phase_1c_stub("oe run"))
+        import json as _json
 
-    @cli.command("skill-eval")
+        from harness_oe import run_project
+
+        try:
+            result = run_project(project, iterations=iterations)
+        except Exception as exc:
+            raise click.ClickException(str(exc)) from exc
+
+        payload = result.to_dict()
+        if as_json:
+            click.echo(_json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            click.echo(f"project: {result.project}")
+            click.echo(f"status: {result.status}")
+            click.echo(f"run_dir: {result.run_dir}")
+            if result.metrics:
+                click.echo("metrics:")
+                for key, value in sorted(result.metrics.items()):
+                    click.echo(f"  {key}: {value}")
+
+    @cli.group("skill-eval")
+    def skill_eval_cmd() -> None:
+        """Run and inspect per-skill evaluator artifacts."""
+
+    @skill_eval_cmd.command("run")
     @click.argument("skill_name")
-    def skill_eval_cmd(skill_name: str) -> None:
-        """Run the per-skill evaluator (_skill_eval) for a single skill."""
-        sys.exit(_phase_1c_stub("skill-eval"))
+    @click.option("--scenarios", type=click.Path(dir_okay=False, path_type=str), default=None)
+    @click.option("--out", "out_dir", type=click.Path(file_okay=False, path_type=str), default=None)
+    @click.option("--no-llm", is_flag=True, help="Forward deterministic-only scoring to _skill_eval.")
+    @click.option(
+        "--skills-root",
+        type=click.Path(file_okay=False, path_type=str),
+        default=None,
+        help="Override HARNESS_SKILLS_ROOT for tests or alternate skill trees.",
+    )
+    def skill_eval_run_cmd(
+        skill_name: str,
+        scenarios: str | None,
+        out_dir: str | None,
+        no_llm: bool,
+        skills_root: str | None,
+    ) -> None:
+        """Run _skill_eval against one skill."""
+        args = ["run", skill_name]
+        if scenarios:
+            args.extend(["--scenarios", scenarios])
+        if out_dir:
+            args.extend(["--out", out_dir])
+        if no_llm:
+            args.append("--no-llm")
+        try:
+            code = _run_skill_eval_subprocess(
+                args,
+                skills_root=Path(skills_root) if skills_root else DEFAULT_SKILLS_ROOT,
+            )
+        except Exception as exc:
+            raise click.ClickException(str(exc)) from exc
+        sys.exit(code)
+
+    @skill_eval_cmd.command("list")
+    @click.option("--runs-root", type=click.Path(file_okay=False, path_type=str), default=None)
+    def skill_eval_list_cmd(runs_root: str | None) -> None:
+        """List completed _skill_eval runs."""
+        root = Path(runs_root) if runs_root else REPO_ROOT / "runs" / "_skill_eval"
+        if not root.exists():
+            click.echo("No skill eval runs found.")
+            return
+        rows: list[tuple[str, str, Path]] = []
+        for skill_dir in sorted(path for path in root.iterdir() if path.is_dir()):
+            for run_dir in sorted((path for path in skill_dir.iterdir() if path.is_dir()), reverse=True):
+                rows.append((skill_dir.name, run_dir.name, run_dir))
+        if not rows:
+            click.echo("No skill eval runs found.")
+            return
+        for skill, ts, run_dir in rows:
+            click.echo(f"{skill:<24} {ts:<20} {run_dir}")
+
+    @skill_eval_cmd.command("report")
+    @click.argument("skill_name")
+    @click.argument("timestamp")
+    @click.option("--runs-root", type=click.Path(file_okay=False, path_type=str), default=None)
+    def skill_eval_report_cmd(skill_name: str, timestamp: str, runs_root: str | None) -> None:
+        """Print report.md for a past _skill_eval run."""
+        root = Path(runs_root) if runs_root else REPO_ROOT / "runs" / "_skill_eval"
+        report = root / skill_name / timestamp / "report.md"
+        if not report.exists():
+            raise click.ClickException(f"report not found: {report}")
+        click.echo(report.read_text(encoding="utf-8", errors="replace"))
+
+    @cli.group("registry")
+    def registry_grp() -> None:
+        """Inspect and maintain the rewrite registry."""
+
+    @registry_grp.command("init")
+    @click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=str), default=None)
+    def registry_init_cmd(db_path: str | None) -> None:
+        """Create the SQLite registry schema."""
+        from pathlib import Path
+
+        from harness_registry import DEFAULT_DB_PATH, RegistryStore
+
+        path = Path(db_path) if db_path else DEFAULT_DB_PATH
+        RegistryStore(path).initialize()
+        click.echo(str(path))
+
+    @registry_grp.command("list")
+    @click.option("--status", type=click.Choice(["proposed", "tested", "promoted", "rejected", "retired"]), default=None)
+    @click.option("--artifact", "artifact_kind", type=click.Choice(["tree", "skill", "prompt"]), default=None)
+    @click.option("--limit", type=int, default=100, show_default=True)
+    @click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=str), default=None)
+    @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of a table.")
+    def registry_list_cmd(
+        status: str | None,
+        artifact_kind: str | None,
+        limit: int,
+        db_path: str | None,
+        as_json: bool,
+    ) -> None:
+        """List rewrite proposals."""
+        import json as _json
+        from pathlib import Path
+
+        from harness_registry import DEFAULT_DB_PATH, RegistryStore, rewrites_to_dicts
+
+        path = Path(db_path) if db_path else DEFAULT_DB_PATH
+        rewrites = RegistryStore(path).list_rewrites(status=status, artifact_kind=artifact_kind, limit=limit)
+        if as_json:
+            click.echo(_json.dumps(rewrites_to_dicts(rewrites), indent=2, sort_keys=True))
+            return
+        if not rewrites:
+            click.echo("No rewrites found.")
+            return
+        for rewrite in rewrites:
+            click.echo(
+                f"{rewrite.id:<5} {rewrite.status:<8} {rewrite.artifact_kind:<6} "
+                f"{rewrite.eval_score if rewrite.eval_score is not None else '-':<8} {rewrite.artifact_path}"
+            )
+
+    @registry_grp.command("show")
+    @click.argument("rewrite_id", type=int)
+    @click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=str), default=None)
+    def registry_show_cmd(rewrite_id: int, db_path: str | None) -> None:
+        """Show one rewrite proposal as JSON."""
+        import json as _json
+        from pathlib import Path
+
+        from harness_registry import DEFAULT_DB_PATH, RegistryStore
+
+        path = Path(db_path) if db_path else DEFAULT_DB_PATH
+        try:
+            rewrite = RegistryStore(path).get_rewrite(rewrite_id)
+        except KeyError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(_json.dumps(rewrite.to_dict(), indent=2, sort_keys=True))
+
+    @registry_grp.command("retire")
+    @click.argument("rewrite_id", type=int)
+    @click.option("--reason", default=None, help="Audit note for the retirement.")
+    @click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=str), default=None)
+    def registry_retire_cmd(rewrite_id: int, reason: str | None, db_path: str | None) -> None:
+        """Mark a rewrite as retired."""
+        from pathlib import Path
+
+        from harness_registry import DEFAULT_DB_PATH, RegistryStore
+
+        path = Path(db_path) if db_path else DEFAULT_DB_PATH
+        try:
+            rewrite = RegistryStore(path).retire_rewrite(rewrite_id, reason=reason)
+        except KeyError as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"retired rewrite {rewrite.id}")
 
     @cli.command("health")
     @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of a table.")

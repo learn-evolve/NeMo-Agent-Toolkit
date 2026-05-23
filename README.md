@@ -2,38 +2,29 @@
 
 Robot continual-learning harness, rebuilt on the
 [NVIDIA NeMo Agent Toolkit (NAT)](https://github.com/NVIDIA/NeMo-Agent-Toolkit)
-skeleton. Drives the BT runner + skills + agents owned by
-`/home/jetson1/skills/` and `/home/jetson1/agents/`, observes the
-behavior tree, and runs two parallel reasoning threads on every trial:
+skeleton. Runtime skills still live in `/home/jetson1/skills`; this repo
+owns the contracts, NAT workflow wrappers, logging/health infrastructure,
+evaluation adapters, and CLI surface around them.
 
-1. **`live_replanner`** — fast 2-5 Hz loop, small in-flight tree
-   amendments via `ctl.plan.amend`.
-2. **`experiment_rewriter`** — slow trigger-driven loop, captures a
-   window of bus traffic, runs OpenEvolve, evaluates, routes proposals
-   through a promotion gate, and updates a durable `harness_registry`.
+## Current shape
 
-## Status: rewrite in progress
+The repo now validates offline against installed NAT packages, with no
+runtime dependency on `vendor/`.
 
-This branch (`nat-rewrite/2026-05-22`) holds the NAT-skeleton rebuild.
-The last stable production state lives on
-`production-grade-2026-05-23`; pre-rewrite code is recoverable from the
-git history of that branch.
-
-| Phase | Status |
-|-------|--------|
-| 0. Skeleton + workspace + docs + contracts/ relocated | landed |
-| 1a. harness_core bus + Pydantic contracts + tests | landed |
-| 1b. harness_core bridge + log-stream + bt_observer | in progress |
-| 1c. harness_cli verbs as NAT CLI entry-points | pending |
-| 2. Port HIGH/MID workflows + bridge cut-over | pending |
-| 3. live_replanner + experiment_rewriter + harness_registry | pending |
-| 4. harness_eval + Phoenix exporter + LLM budgets | pending |
-| 5. Tag `nat-rewrite-complete` | pending |
+- `harness_core`: Pydantic contract mirrors, route dispatch helpers,
+  structured logging, and async health checks.
+- `harness_workflows`: NAT `@register_function` components plus YAML
+  workflows using `sequential_executor`, `parallel_executor`, and
+  `router_agent`.
+- `harness_eval`, `harness_oe`, `harness_registry`: thin package
+  boundaries for ATIF/eval conversion, OpenEvolve projects, and rewrite
+  promotion metadata.
+- `examples/minimal_trial`: end-to-end NAT/LangChain smoke config.
 
 ## Layout
 
-See [AGENTS.md](AGENTS.md). The single source of truth for design is
-under [docs/source/architecture/](docs/source/architecture/):
+See [AGENTS.md](AGENTS.md). Design notes live under
+[docs/source/architecture/](docs/source/architecture/):
 
 - [two-thread-reasoning.md](docs/source/architecture/two-thread-reasoning.md)
 - [rewrite-registry.md](docs/source/architecture/rewrite-registry.md)
@@ -45,26 +36,34 @@ Wire contracts (Redis channels, JSON schemas, BT format, OE projects)
 live under [contracts/](contracts/) and
 [packages/harness_oe/src/harness_oe/projects/](packages/harness_oe/src/harness_oe/projects/).
 
-## Running
-
-The `harness` CLI is being rebuilt in `packages/harness_cli/` on top of
-the upstream `nat` CLI. Until Phase 1c lands, run the robot from the
-previous branch:
-
-```sh
-git checkout production-grade-2026-05-23
-./bin/harness up
-```
-
-## Workspace setup (developers)
+## Validate
 
 ```sh
 uv sync --extra dev
-./scripts/test.sh         # wraps `uv run pytest` with PYTHONPATH unset
+./scripts/test.sh
 ```
 
-`./scripts/test.sh` strips the ROS-injected `PYTHONPATH` so the Python
-3.12 NAT environment is not polluted by Python 3.10 ROS packages.
+Run the NAT smoke workflow directly:
+
+```sh
+uv run nat run \
+  --config_file=examples/minimal_trial/configs/nat_langchain_smoke.yml \
+  --input "validate harness contracts"
+```
+
+`./scripts/test.sh` strips ROS-injected `PYTHONPATH` so the Python 3.12
+NAT environment is not polluted by Python 3.10 ROS packages.
+
+## Workflow agents
+
+The active modular agent map is declared in
+`packages/harness_workflows/src/harness_workflows/shared/configs/agent_roles.yml`:
+
+- high planner / BT designer: Codex CLI, slow path, `planner`
+- mid correct / retry: Codex CLI, medium path, `corrector`
+- narrator: Claude Haiku, fast path, `narrator`
+- perception scene VLM: Codex CLI VLM, `perception_scene_vlm`
+- evaluator: Codex CLI, log/VLM parser, `skill_tester`
 
 ## License
 

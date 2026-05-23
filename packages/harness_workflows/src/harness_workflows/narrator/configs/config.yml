@@ -1,5 +1,9 @@
+base: ../../shared/configs/base.yml
+
 functions:
-  narrator_stub: { _type: narrator_stub }
+  narrator_stub:
+    _type: narrator_stub
+    system_prompt: file://../../shared/prompts/narrator_haiku.txt
 
 workflow:
   _type: sequential_executor

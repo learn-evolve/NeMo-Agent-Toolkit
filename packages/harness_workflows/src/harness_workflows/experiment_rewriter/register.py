@@ -1,4 +1,4 @@
-"""Three rewriter branches the router_agent dispatches to (Phase 1b stubs)."""
+"""Three rewriter branches dispatched by the router_agent."""
 
 from __future__ import annotations
 

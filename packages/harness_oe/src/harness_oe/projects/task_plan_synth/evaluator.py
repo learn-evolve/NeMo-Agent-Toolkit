@@ -8,7 +8,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 REQUIRED_SECTIONS = (
     "Resolved prompt",
     "Why this plan",

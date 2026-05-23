@@ -1,5 +1,9 @@
+base: ../../shared/configs/base.yml
+
 functions:
-  skill_tester_stub: { _type: skill_tester_stub }
+  skill_tester_stub:
+    _type: skill_tester_stub
+    system_prompt: file://../../shared/prompts/evaluator.txt
 
 workflow:
   _type: sequential_executor

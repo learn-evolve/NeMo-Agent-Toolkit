@@ -16,3 +16,6 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["harness_oe*"]
+
+[tool.setuptools.package-data]
+harness_oe = ["projects/**/*"]

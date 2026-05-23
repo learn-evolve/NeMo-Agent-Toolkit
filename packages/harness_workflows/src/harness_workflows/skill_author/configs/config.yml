@@ -1,3 +1,5 @@
+base: ../../shared/configs/base.yml
+
 functions:
   skill_author_stub: { _type: skill_author_stub }
 

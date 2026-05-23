@@ -11,9 +11,8 @@ The bridge is the only event-driven layer in the harness. It:
   4. Runs the ``harness_core.health`` heartbeat in the background so
      ``evt.health.report`` is always fresh.
 
-Phase 1b lands the skeleton (router + dispatch helpers + heartbeat
-hook). Phase 2 wires real workflow YAMLs and the IntermediateStep ->
-Redis mirror.
+The package boundary keeps route selection, workflow invocation, and
+health reporting separate so each piece can be tested offline.
 """
 
 from __future__ import annotations

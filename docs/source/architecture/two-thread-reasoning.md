@@ -131,7 +131,7 @@ These are tripwires for design drift:
 - **Both threads consume `evt.bt.*` from `bt_observer`,** not the
   runner's internals.
 
-## Implementation phases
+## Implementation
 
-See [AGENTS.md](../../../AGENTS.md). Threads land in Phase 3; the
-registry lands alongside.
+See [AGENTS.md](../../../AGENTS.md) for the validation bar and ownership
+rules.

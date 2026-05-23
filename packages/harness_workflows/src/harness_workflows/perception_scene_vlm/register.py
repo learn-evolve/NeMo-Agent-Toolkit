@@ -15,6 +15,8 @@ from nat.data_models.function import FunctionBaseConfig
 class PerceptionSceneVLMConfig(FunctionBaseConfig, name="perception_scene_vlm"):
     """Inert scene interpreter until the Codex VLM adapter lands."""
 
+    system_prompt: str = ""
+
 
 @register_function(
     config_type=PerceptionSceneVLMConfig,
@@ -29,6 +31,7 @@ async def register_perception_scene_vlm(
             {
                 "role": "perception_scene_vlm",
                 "ok": True,
+                "prompt_loaded": bool(_config.system_prompt),
                 "scene": "stub scene description",
                 "target_candidates": [],
                 "evidence": [{"kind": "input_preview", "value": input_message[:160]}],

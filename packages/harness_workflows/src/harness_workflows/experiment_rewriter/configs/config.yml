@@ -1,15 +1,4 @@
-# Experiment rewriter — router_agent dispatches to one of three rewriters.
-#
-# Pattern lifted from examples/control_flow/router_agent. The router
-# LLM reads the trigger payload (a JSON evt.attempt.failure or
-# ctl.trial.stop snapshot) and selects EXACTLY ONE branch.
-#
-# Phase 3 wires:
-#   - trigger_aggregator that debounces and prioritizes triggers
-#   - window_capture that snapshots a 30s slice of the bus to runs/<exp>/windows/
-#   - oe_runner that calls harness_oe.runner.run() for the chosen rewriter
-#   - skill_tester evaluation pass
-#   - harness_registry proposal entry + promotion gate
+base: ../../shared/configs/base.yml
 
 llms:
   rewriter_router_llm:

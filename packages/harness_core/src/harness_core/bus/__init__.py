@@ -8,7 +8,7 @@ The `Bus.invoke_envelope` helper builds the standard
 `{channel, payload, trace_id?}` shape consumed by every bridge target
 and re-published on `ctl.agent.<name>.invoke` / `.buffer`.
 
-Async wrappers land alongside the NAT bridge in Phase 1b.
+Async wrappers belong at the NAT bridge boundary.
 """
 
 from harness_core.bus.client import Bus, InvokeEnvelope, default_redis_url

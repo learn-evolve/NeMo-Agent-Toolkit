@@ -2,7 +2,7 @@
 
 These cover the publish + InvokeEnvelope shape + retained-key helpers.
 The subscriber-loop is exercised by integration tests in
-harness_test (Phase 1b) since it needs SIGINT handling.
+harness_test because it needs SIGINT handling.
 """
 
 from __future__ import annotations

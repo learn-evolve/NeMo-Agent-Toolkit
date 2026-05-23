@@ -7,5 +7,5 @@ Triggers feed in via the bridge from:
 
 The router LLM picks ONE of {tree_rewriter, skill_rewriter,
 prompt_rewriter} based on the trigger payload, runs the chosen branch,
-and writes a proposal to harness_registry (Phase 3).
+and writes a proposal to harness_registry.
 """

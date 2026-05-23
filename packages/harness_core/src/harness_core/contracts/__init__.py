@@ -6,7 +6,7 @@ module here ports one artifact to a Pydantic model + a loader that
 parses the original file. Round-trip tests in
 `packages/harness_core/tests/` prove byte-level wire fidelity.
 
-All Phase 1b ports landed:
+Contract ports:
     - log_entry.LogEntry              <- contracts/log_entry.schema.json
     - episode_message.EpisodeMessage  <- contracts/episode_message.schema.json
     - channels.ChannelRegistry        <- contracts/channels.yaml
@@ -20,10 +20,8 @@ All Phase 1b ports landed:
     - bt.BTRoot                       <- contracts/bt.schema.json
     - hf_eval.HFEvalManifest          <- contracts/hf_eval_manifest.schema.json
 
-Pending (Phase 2-3):
-    - contracts/timeouts.yaml
-    - contracts/llm_budgets.yaml
-    - contracts/promotion.yaml
+Add new contract mirrors only when the repo contains the canonical
+schema/YAML and a round-trip test for it.
 """
 
 from harness_core.contracts.bt import BTNode, BTRoot

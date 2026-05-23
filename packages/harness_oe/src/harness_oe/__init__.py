@@ -1,8 +1,7 @@
-"""harness_oe: OpenEvolve wrapper.
-
-OE projects live under projects/ (moved from .learning-harness/oe/
-in Phase 3). The runner module exposes them as awaitable NAT
-functions that experiment_rewriter calls during its slow loop.
-"""
+"""harness_oe: OpenEvolve wrapper."""
 
 __version__ = "0.2.0"
+
+from harness_oe.runner import OERunResult, list_projects, run_project
+
+__all__ = ["OERunResult", "list_projects", "run_project"]

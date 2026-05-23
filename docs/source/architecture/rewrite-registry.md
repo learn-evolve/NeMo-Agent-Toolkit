@@ -65,7 +65,7 @@ stateDiagram-v2
 
 The gate (`packages/harness_registry/.../promotion.py`) consumes rows
 with `status=tested` and applies a delta rule defined in
-`contracts/promotion.yaml` (created in Phase 3):
+`contracts/promotion.yaml`:
 
 ```yaml
 defaults:
@@ -106,7 +106,7 @@ On pass, the gate:
 
 ## CLI
 
-Phase 3 ships `harness registry` with three verbs:
+The `harness registry` CLI exposes three core verbs:
 
 ```sh
 harness registry list --status proposed --artifact tree

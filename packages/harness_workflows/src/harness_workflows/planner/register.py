@@ -1,9 +1,9 @@
 """NAT @register_function entry-points for the Mixture-of-Agents planner.
 
-Phase 1b: stub bodies that emit deterministic placeholder responses so
-the workflow YAML can be loaded and exercised end-to-end via
-``nat run`` without requiring the real LLM shims to be up. Phase 2
-replaces each body with the real implementation.
+Default bodies emit deterministic placeholder responses so the workflow
+YAML can be loaded and exercised end-to-end via ``nat run`` without
+requiring the real LLM shims to be up. Real adapters plug in at the
+function boundary.
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ class CodexVLMProposerConfig(
     """Shells out to `codex --yolo` with the latest camera frame paths.
 
     The CLI's stdout is treated as the proposer's scene description.
-    In Phase 1b we no-op when `codex` is not on PATH so unit tests pass
-    without the binary.
+    When `codex` is not on PATH, the function returns structured
+    unavailability so unit tests pass without the binary.
     """
 
     codex_binary: str = Field(default="codex", description="Codex CLI binary name.")

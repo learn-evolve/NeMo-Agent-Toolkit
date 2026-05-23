@@ -1,17 +1,17 @@
 """Wire-level contracts.
 
-The legacy contracts under _legacy/contracts/{*.schema.json,*.yaml}
-remain authoritative on disk until they are progressively replaced.
-Each module here ports one legacy artifact to Pydantic + a loader that
-parses the original file, so round-trip tests can prove wire fidelity
-during the migration.
+The YAMLs / JSON schemas under repo-root `contracts/` are the on-disk
+source of truth (external skills/agents/ROS read them directly). Each
+module here ports one artifact to a Pydantic model + a loader that
+parses the original file. Round-trip tests in
+`packages/harness_core/tests/` prove byte-level wire fidelity.
 
 Currently ported:
-    - log_entry.LogEntry         <- log_entry.schema.json
-    - episode_message.EpisodeMessage <- episode_message.schema.json
-    - channels.ChannelRegistry   <- channels.yaml
+    - log_entry.LogEntry         <- contracts/log_entry.schema.json
+    - episode_message.EpisodeMessage <- contracts/episode_message.schema.json
+    - channels.ChannelRegistry   <- contracts/channels.yaml
 
-Pending (Phase 1 follow-ups):
+Pending (Phase 1b follow-ups):
     - routes, events, policy_defaults, interrupt_levels,
       plan_request/response, skill_version, hf_eval_manifest, bt schema
     - new contracts/timeouts.yaml, contracts/llm_budgets.yaml,

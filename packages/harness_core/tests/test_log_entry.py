@@ -16,12 +16,13 @@ from jsonschema import Draft202012Validator
 from harness_core.contracts.log_entry import LogEntry
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-LEGACY_SCHEMA = REPO_ROOT / "_legacy" / "contracts" / "log_entry.schema.json"
+SCHEMA_PATH = REPO_ROOT / "contracts" / "log_entry.schema.json"
 
 
 @pytest.fixture
 def legacy_schema() -> dict:
-    return json.loads(LEGACY_SCHEMA.read_text())
+    """Named for history; reads the now-canonical contracts/log_entry.schema.json."""
+    return json.loads(SCHEMA_PATH.read_text())
 
 
 def test_minimal_required_fields_roundtrip(legacy_schema):

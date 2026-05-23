@@ -1,6 +1,6 @@
 """LogEntry — the universal envelope for every evt.log emission.
 
-Wire-compatible with _legacy/contracts/log_entry.schema.json. Producers
+Wire-compatible with contracts/log_entry.schema.json. Producers
 emit this shape; log-stream is the only writer to disk (per the legacy
 contract; the new harness_core.logging module preserves that
 invariant).
@@ -18,7 +18,7 @@ Tier = Literal["low", "mid", "high"]
 class LogEntry(BaseModel):
     """Standardized envelope for evt.log.
 
-    Wire shape is fixed by _legacy/contracts/log_entry.schema.json;
+    Wire shape is fixed by contracts/log_entry.schema.json;
     extra fields are rejected to keep producers honest.
     """
 

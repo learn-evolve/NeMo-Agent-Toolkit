@@ -11,12 +11,13 @@ from jsonschema import Draft202012Validator
 from harness_core.contracts.episode_message import EpisodeMessage
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-LEGACY_SCHEMA = REPO_ROOT / "_legacy" / "contracts" / "episode_message.schema.json"
+SCHEMA_PATH = REPO_ROOT / "contracts" / "episode_message.schema.json"
 
 
 @pytest.fixture
 def legacy_schema() -> dict:
-    return json.loads(LEGACY_SCHEMA.read_text())
+    """Named for history; reads the now-canonical contracts/episode_message.schema.json."""
+    return json.loads(SCHEMA_PATH.read_text())
 
 
 def test_plan_request_minimum(legacy_schema):

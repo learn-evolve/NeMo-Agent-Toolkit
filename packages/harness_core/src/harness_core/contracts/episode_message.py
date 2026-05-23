@@ -1,6 +1,6 @@
 """EpisodeMessage — universal envelope for every LLM-generated message.
 
-Wire-compatible with _legacy/contracts/episode_message.schema.json.
+Wire-compatible with contracts/episode_message.schema.json.
 Written by the message-mirror handler to
 ~/.learning-harness/state/messages/<exp_id>/<trace_id>.jsonl.
 
@@ -42,7 +42,7 @@ class TokenCounts(BaseModel):
 
 
 class EpisodeMessage(BaseModel):
-    """LLM message envelope. See _legacy/contracts/episode_message.schema.json."""
+    """LLM message envelope. See contracts/episode_message.schema.json."""
 
     model_config = ConfigDict(extra="forbid")
 

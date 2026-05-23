@@ -1,7 +1,7 @@
 """Synchronous Redis bus client.
 
-Phase 1 port of the slice of `_legacy/pylib/harness/bus_log.py` and
-`_legacy/skills/low-ingest/skill.py` that every producer and consumer
+Port of the slice of the legacy `pylib/harness/bus_log.py` and
+`skills/low-ingest/skill.py` (now in git history only) that every producer and consumer
 needs.
 
 Design notes:
@@ -75,7 +75,9 @@ class Bus:
         Returns the list of channels that are STILL missing subscribers
         when timeout_s elapses. Empty list means everything is wired.
 
-        Mirrors the lost-invoke fix in _legacy/skills/low-ingest/skill.py.
+        Mirrors the lost-invoke fix from the legacy low-ingest skill: every
+        SUBSCRIBE on Redis is racy; you must poll PUBSUB NUMSUB until the
+        target subscriber count is non-zero before publishing.
         """
         deadline = time.time() + timeout_s
         pending = list(channels)

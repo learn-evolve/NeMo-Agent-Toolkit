@@ -26,6 +26,14 @@ dependencies = [
 dev = [
     "harness-test",
     "nvidia-nat[langchain,profiler,phoenix,eval,atif]",
+    # External protocol stacks we vendor wholesale (see
+    # docs/source/architecture/nat-primitives.md sections 7+8).
+    "nvidia-nat-mcp",
+    "nvidia-nat-a2a",
+    "nvidia-nat-opentelemetry",
+    # Test + tooling.
+    "fakeredis>=2.20",
+    "jsonschema>=4.20",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "ruff>=0.5",

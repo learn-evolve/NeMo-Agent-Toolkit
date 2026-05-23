@@ -12,7 +12,8 @@
         { "name": "examples", "path": "examples" },
         { "name": "agent_skills", "path": "agent_skills" },
         { "name": "trees", "path": "trees" },
-        { "name": "_legacy (reference only; deleted Phase 5)", "path": "_legacy" }
+        { "name": "contracts", "path": "contracts" },
+        { "name": "scripts", "path": "scripts" }
     ],
     "settings": {
         "editor.rulers": [120],

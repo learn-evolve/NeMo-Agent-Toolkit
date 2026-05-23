@@ -11,8 +11,8 @@ robot trials:
    preventing concurrent reaction.
 2. **The "live" replanner (`mid-corrector`) ran at 0.05 Hz** (every 20 s)
    and frequently dropped its in-flight LLM call when a new tick
-   arrived. Per the legacy code (`_legacy/pylib/.../mid-corrector`),
-   this manifested as `mid.dropped`/`stale_in_flight` events.
+   arrived. Per the legacy `pylib/.../mid-corrector` (now in git
+   history), this manifested as `mid.dropped`/`stale_in_flight` events.
 3. **There was no separation between "small live patch" and "full
    rewrite experiment"**, so the same agent tried to do both and was
    bad at both.

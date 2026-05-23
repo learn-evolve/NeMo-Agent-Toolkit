@@ -1,12 +1,8 @@
-"""Channel registry — loaded from the source-of-truth YAML.
+"""Channel registry — loaded from contracts/channels.yaml.
 
-In Phase 1 the source is still `_legacy/contracts/channels.yaml`. The
-loader resolves the path via the HARNESS_LEGACY_CONTRACTS env var, or
-falls back to the path inside the repo so tests work without env setup.
-
-In Phase 2 the canonical copy moves to `contracts/channels.yaml` at the
-repo root; until then this module reads the legacy file so producers
-and consumers see one truth.
+The YAML at repo-root `contracts/channels.yaml` is the single source of
+truth for every Redis channel name and payload shape on the bus.
+Override the path with HARNESS_CHANNELS_YAML.
 """
 
 from __future__ import annotations
@@ -52,20 +48,18 @@ class ChannelRegistry(BaseModel):
 
 
 def _default_channels_path() -> Path:
-    """Locate channels.yaml. Prefer env override; else fall back to _legacy/."""
+    """Locate channels.yaml. Prefer env override; else fall back to contracts/."""
     env = os.environ.get("HARNESS_CHANNELS_YAML")
     if env:
         return Path(env)
+    # packages/harness_core/src/harness_core/contracts/channels.py -> repo_root is 5 up.
     repo_root = Path(__file__).resolve().parents[5]
-    legacy = repo_root / "_legacy" / "contracts" / "channels.yaml"
-    if legacy.exists():
-        return legacy
-    new = repo_root / "contracts" / "channels.yaml"
-    if new.exists():
-        return new
+    canonical = repo_root / "contracts" / "channels.yaml"
+    if canonical.exists():
+        return canonical
     raise FileNotFoundError(
         "Could not locate channels.yaml. Set HARNESS_CHANNELS_YAML or restore "
-        f"_legacy/contracts/channels.yaml under {repo_root}."
+        f"{canonical}."
     )
 
 

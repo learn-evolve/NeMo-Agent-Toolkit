@@ -15,19 +15,18 @@ runs/*
 /runs/_skill_eval/
 # Per-invocation OE run directories (each `harness oe run` writes a timestamped dir;
 # the tracked OE projects live under oe/<project_name>/ without timestamps).
-oe/prompt_refine_*/
-oe/plan_synth_*/
-oe/plan_*/
-oe/stuck_*/
-oe/task_*_2[0-9]*/
-# Legacy code (if invoked during reference reads) may still write
-# runtime dirs under _legacy/{runs,state}/. They are not tracked.
-_legacy/runs/
-_legacy/state/
-_legacy/oe/prompt_refine_*/
-_legacy/oe/plan_synth_*/
-_legacy/oe/plan_*/
-_legacy/oe/stuck_*/
+# Per-invocation OE run dirs live under packages/harness_oe/src/harness_oe/projects/
+# next to the tracked project sources. The runtime-clones are timestamped.
+packages/harness_oe/src/harness_oe/projects/prompt_refine_*/
+packages/harness_oe/src/harness_oe/projects/plan_synth_*/
+packages/harness_oe/src/harness_oe/projects/plan_*/
+packages/harness_oe/src/harness_oe/projects/stuck_*/
+packages/harness_oe/src/harness_oe/projects/task_*_2[0-9]*/
+
+# Safety net: a few external/legacy processes still occasionally write
+# under _legacy/{runs,state}/ before they get migrated. The directory
+# is gone from source control; never let runtime junk back in.
+_legacy/
 ipc/*/inbox/
 ipc/*/outbox/
 ipc/*/archive/

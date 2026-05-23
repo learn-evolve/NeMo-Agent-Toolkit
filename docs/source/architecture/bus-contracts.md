@@ -21,8 +21,9 @@ upstream) and would push the same problem one layer down.
 | `evt.llm.budget_exceeded` | profiler -> ops | NAT budget middleware |
 
 Source of truth for the exhaustive list is
-`_legacy/contracts/channels.yaml` until Phase 1 ports it into
-`packages/harness_core/src/harness_core/contracts/`.
+[`contracts/channels.yaml`](../../../contracts/channels.yaml). Pydantic
+models in `packages/harness_core/src/harness_core/contracts/` wrap it
+for typed access.
 
 ## Wire envelopes
 
@@ -30,7 +31,7 @@ All payloads are JSON dicts. Two envelopes have special structure:
 
 ### `evt.log` — canonical structured log
 
-Validated by `_legacy/contracts/log_entry.schema.json`. Phase 1
+Validated by `contracts/log_entry.schema.json`. Phase 1
 re-expresses as a Pydantic model that round-trips with the schema
 byte-for-byte (`ts` is a float epoch, not ISO; `tier` is lowercase):
 
@@ -69,7 +70,7 @@ Redis pub/sub has no buffer. Two design rules follow:
    waits up to 5 s for `pubsub_numsub` on the workflow's
    subscribed channels to confirm registration before publishing
    the first message. The legacy code already does this
-   (`_legacy/pylib/.../low-ingest/skill.py` ~L287-L313).
+   (the legacy `low-ingest/skill.py`, now ported into the bridge router).
 2. **Coalesce mode** in routing. For `obs.*` -> any consumer that
    ticks slower than the producer (notably `experiment_rewriter`'s
    window_capture, which only needs a few samples per second), the

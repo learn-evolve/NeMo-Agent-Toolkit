@@ -21,6 +21,18 @@ dependencies = [
 [project.scripts]
 harness = "harness_cli.main:cli"
 
+# Register every harness verb as a NAT CLI subcommand. This is what
+# makes `nat up`, `nat ingest`, etc. work in addition to `harness up`.
+# NAT discovers entry points in the `nat.cli` group at startup; see
+# /tmp/nemo-agent-toolkit/packages/nvidia_nat_core/src/nat/cli/plugin_loader.py.
+[project.entry-points."nat.cli"]
+up         = "harness_cli.main:up_cmd"
+down       = "harness_cli.main:down_cmd"
+ingest     = "harness_cli.main:ingest_cmd"
+learn      = "harness_cli.main:learn_cmd"
+oe         = "harness_cli.main:oe_grp"
+skill-eval = "harness_cli.main:skill_eval_cmd"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["harness_cli*"]

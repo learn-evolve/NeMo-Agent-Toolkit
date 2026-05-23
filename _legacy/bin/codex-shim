@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# Compatibility alias. Prefer `llm-shim`.
-exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/llm-shim" "$@"

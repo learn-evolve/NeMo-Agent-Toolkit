@@ -22,7 +22,7 @@ dependencies = [
     # the NumPy 1.x ABI; with numpy>=2 `import cv2` fails at runtime.
     "numpy>=1.24,<2",
     # Behavior tree engine — used by bt-runner and any orchestration tree
-    # authored under ~/.learning-harness/learning-harness/. Pure Python,
+    # authored under ~/.learning-harness/trees/. Pure Python,
     # no ROS dep. py_trees_ros is intentionally NOT pinned here — add it
     # only when a leaf actually needs to call into ros2_ws/src/cloud as a
     # ROS2 action client.

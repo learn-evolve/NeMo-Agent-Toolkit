@@ -30,7 +30,7 @@ should talk to `/home/jetson1/innate-os` directly.
 | `cmd/` | Shell subcommands for stack, BT, OE, refs, HF, and runtime actions |
 | `contracts/` | JSON/YAML schemas for BTs, events, routes, channels, and plans |
 | `learning-harness/` | Behavior-tree JSON assets and proposed tree outputs |
-| `oe-skills/` | OpenEvolve projects for plan refinement and debug planning |
+| `oe/` | OpenEvolve projects for plan refinement and debug planning |
 | `pylib/harness/` | Small Python helpers used by skills, agents, tests, and CLIs |
 | `runs/` | Runtime output: trials, logs, OE runs, generated artifacts |
 | `state/` | Pids, stack state, mounted refs config, message logs, secrets |

@@ -92,14 +92,14 @@ harness oe run task_prompt_refine --primary-model <model-id>
 Validate the main BT assets:
 
 ```sh
-harness bt validate /home/jetson1/.learning-harness/learning-harness/root.json
-harness bt validate /home/jetson1/.learning-harness/learning-harness/smoke-root.json
+harness bt validate /home/jetson1/.learning-harness/trees/root.json
+harness bt validate /home/jetson1/.learning-harness/trees/smoke-root.json
 ```
 
 Run a BT manually:
 
 ```sh
-harness bt run /home/jetson1/.learning-harness/learning-harness/smoke-root.json --trace
+harness bt run /home/jetson1/.learning-harness/trees/smoke-root.json --trace
 ```
 
 The `harness start` shortcut runs the configured root tree through the

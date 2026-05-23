@@ -326,10 +326,16 @@ class SkillLeaf(_CtxLeaf):
                 self._log_fh = self._open_log()
             except OSError:
                 self._log_fh = None
+            env = os.environ.copy()
+            if self.ctx.blackboard.get("_trial_id"):
+                env["HARNESS_TRIAL_ID"] = str(self.ctx.blackboard["_trial_id"])
+            if self.ctx.blackboard.get("_exp_id"):
+                env["HARNESS_EXP_ID"] = str(self.ctx.blackboard["_exp_id"])
             self._proc = subprocess.Popen(
                 cmd,
                 stdout=self._log_fh or subprocess.DEVNULL,
                 stderr=subprocess.STDOUT,
+                env=env,
             )
             self._start_t = time.time()
             return pt_common.Status.RUNNING
@@ -383,17 +389,31 @@ class BusEmit(_CtxLeaf):
         self.payload = payload
 
     def update(self) -> pt_common.Status:
+        payload = dict(self.payload)
+        if self.channel == "ctl.trial.start":
+            trial_id = payload.get("trial_id") or self.ctx.blackboard.get("_trial_id")
+            if not trial_id:
+                trial_id = f"trial-{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
+            payload["trial_id"] = trial_id
+            payload.setdefault("exp_id", self.ctx.blackboard.get("_exp_id") or "bt-default")
+            self.ctx.blackboard["_trial_id"] = payload["trial_id"]
+            self.ctx.blackboard["_exp_id"] = payload["exp_id"]
+        elif self.channel in {"ctl.trial.go", "ctl.trial.stop", "ctl.trial.result"}:
+            if "trial_id" not in payload and self.ctx.blackboard.get("_trial_id"):
+                payload["trial_id"] = self.ctx.blackboard["_trial_id"]
+            if "exp_id" not in payload and self.ctx.blackboard.get("_exp_id"):
+                payload["exp_id"] = self.ctx.blackboard["_exp_id"]
         if self.ctx.redis is not None:
             try:
                 self.ctx.redis.publish(
                     self.channel,
-                    json.dumps(self.payload, separators=(",", ":")),
+                    json.dumps(payload, separators=(",", ":")),
                 )
             except Exception:
                 pass
         elif self.ctx.narration is not None:
             self.ctx.narration.say(
-                f"bus_emit (no redis): {self.channel} <- {self.payload}")
+                f"bus_emit (no redis): {self.channel} <- {payload}")
         return pt_common.Status.SUCCESS
 
 

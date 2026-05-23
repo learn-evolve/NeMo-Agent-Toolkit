@@ -4,14 +4,26 @@ The helpers intentionally stay dependency-light and best-effort: they scan the
 local skills, agents, innate-os primitives, and a few high-value harness files
 to produce compact context files for LLM/OE steps. Failure to read one source
 does not make prompt refinement or plan synthesis fail.
+
+This module also exposes `build_inventory()` and a `python -m harness.inventory`
+entrypoint that backs `harness inventory` (canonical skill/agent table parsed
+from SKILL.md / AGENT.md YAML frontmatter).
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover — yaml is in the venv + system site
+    yaml = None  # type: ignore[assignment]
 
 
 HARNESS_ROOT = Path(os.environ.get("HARNESS_ROOT", Path.home() / ".learning-harness"))
@@ -192,3 +204,187 @@ def write_full_oe_context(directory: str | Path) -> list[Path]:
         write_codebase_pointers_file(out_dir / "codebase_pointers.md"),
     ]
     return paths
+
+
+# ---- canonical inventory (used by `harness inventory` and `harness doctor`) ---
+
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+_STUB_MARKERS = ("STUB", "TBD", "FIXME")
+_TODO_RE = re.compile(r"(?i)\btodo\b")
+
+
+def _parse_frontmatter_loose(block: str) -> dict[str, Any]:
+    # Fallback parser for frontmatter where unquoted descriptions contain colons
+    # (which strict YAML rejects as ambiguous mappings). Top-level keys are at
+    # column 0 (`name:`, `description:`, `metadata:`); nested keys live under
+    # an indented `metadata:` block.
+    out: dict[str, Any] = {}
+    meta: dict[str, Any] = {}
+    in_meta = False
+    current_key: str | None = None
+    for line in block.splitlines():
+        stripped = line.rstrip()
+        if not stripped:
+            continue
+        if line.startswith(" ") or line.startswith("\t"):
+            if in_meta:
+                sub = stripped.strip()
+                if ":" in sub:
+                    k, _, v = sub.partition(":")
+                    meta[k.strip()] = v.strip()
+            elif current_key:
+                # continuation of previous top-level value
+                out[current_key] = (out.get(current_key, "") + " " + stripped.strip()).strip()
+            continue
+        in_meta = False
+        if ":" not in stripped:
+            current_key = None
+            continue
+        key, _, value = stripped.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if key == "metadata":
+            in_meta = True
+            current_key = None
+            continue
+        out[key] = value
+        current_key = key
+    if meta:
+        out["metadata"] = meta
+    return out
+
+
+def _parse_frontmatter(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    m = _FRONTMATTER_RE.match(text)
+    if not m:
+        return {}
+    block = m.group(1)
+    if yaml is not None:
+        try:
+            data = yaml.safe_load(block) or {}
+            if isinstance(data, dict):
+                return data
+        except yaml.YAMLError:
+            pass
+    return _parse_frontmatter_loose(block)
+
+
+def _success_is_stub(success_md: Path) -> bool:
+    if not success_md.is_file():
+        return False
+    try:
+        body = success_md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if any(marker in body for marker in _STUB_MARKERS):
+        return True
+    return bool(_TODO_RE.search(body))
+
+
+def _skill_inventory_row(skill_dir: Path) -> dict[str, Any]:
+    skill_md = skill_dir / "SKILL.md"
+    success_md = skill_dir / "SUCCESS.md"
+    fm = _parse_frontmatter(skill_md)
+    metadata = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+    return {
+        "name": fm.get("name") or skill_dir.name,
+        "description": (fm.get("description") or "").strip(),
+        "type": metadata.get("type") or "",
+        "path": str(skill_dir),
+        "has_success_md": success_md.is_file(),
+        "success_is_stub": _success_is_stub(success_md),
+    }
+
+
+def _agent_inventory_row(agent_dir: Path) -> dict[str, Any]:
+    agent_md = agent_dir / "AGENT.md"
+    fm = _parse_frontmatter(agent_md)
+    metadata = fm.get("metadata") if isinstance(fm.get("metadata"), dict) else {}
+    return {
+        "name": fm.get("name") or agent_dir.name,
+        "description": (fm.get("description") or "").strip(),
+        "tier": metadata.get("tier") or "",
+        "path": str(agent_dir),
+    }
+
+
+def build_inventory() -> dict[str, list[dict[str, Any]]]:
+    skills: list[dict[str, Any]] = []
+    if SKILLS_ROOT.is_dir():
+        for item in sorted(SKILLS_ROOT.iterdir()):
+            if not item.is_dir():
+                continue
+            if not (item / "SKILL.md").is_file():
+                continue
+            skills.append(_skill_inventory_row(item))
+    agents: list[dict[str, Any]] = []
+    if AGENTS_ROOT.is_dir():
+        for item in sorted(AGENTS_ROOT.iterdir()):
+            if not item.is_dir():
+                continue
+            if not (item / "AGENT.md").is_file():
+                continue
+            agents.append(_agent_inventory_row(item))
+    return {"skills": skills, "agents": agents}
+
+
+def _truncate(s: str, n: int) -> str:
+    s = s.replace("\n", " ").strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _print_table(inv: dict[str, list[dict[str, Any]]]) -> None:
+    skills = inv["skills"]
+    agents = inv["agents"]
+    print(f"skills ({len(skills)}):")
+    print(f"  {'name':<26} {'type':<20} {'success':<10} description")
+    print(f"  {'-'*26} {'-'*20} {'-'*10} {'-'*40}")
+    for row in skills:
+        if not row["has_success_md"]:
+            success = "MISSING"
+        elif row["success_is_stub"]:
+            success = "STUB"
+        else:
+            success = "ok"
+        print(
+            f"  {row['name']:<26} "
+            f"{_truncate(row['type'], 20):<20} "
+            f"{success:<10} "
+            f"{_truncate(row['description'], 60)}"
+        )
+    print()
+    print(f"agents ({len(agents)}):")
+    print(f"  {'name':<26} {'tier':<10} description")
+    print(f"  {'-'*26} {'-'*10} {'-'*60}")
+    for row in agents:
+        print(
+            f"  {row['name']:<26} "
+            f"{_truncate(row['tier'], 10):<10} "
+            f"{_truncate(row['description'], 70)}"
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="harness inventory",
+        description="Canonical inventory of ~/skills/* and ~/agents/*",
+    )
+    parser.add_argument("--json", action="store_true", help="emit JSON instead of a table")
+    args = parser.parse_args(argv)
+    inv = build_inventory()
+    if args.json:
+        json.dump(inv, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+    else:
+        _print_table(inv)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

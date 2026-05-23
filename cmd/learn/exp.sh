@@ -12,7 +12,7 @@ case "$sub" in
     ;;
   run)
     AGENT="$AGENTS_ROOT/mid-skill-tester/agent.py"
-    [ -f "$AGENT" ] || { echo "exp run: $AGENT missing (Phase B agent)" >&2; exit 1; }
+    [ -f "$AGENT" ] || { echo "exp run: $AGENT missing" >&2; exit 1; }
     exec python3 "$AGENT" run "$@"
     ;;
   consolidate)
@@ -26,7 +26,7 @@ case "$sub" in
 harness exp — experiment lifecycle
 
   harness exp plan        --exp <id> --skill <name> --n N --intent <name>
-  harness exp run         <plan-json>                  (Phase B agent)
+  harness exp run         <plan-json>                  (execute skill_chain)
   harness exp consolidate <trial-dir>
   harness exp eval        <exp-id>                     (Phase B)
 

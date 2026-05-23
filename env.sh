@@ -7,7 +7,7 @@
 #   cmd/       — subcommand dispatchers (install/, learn/, refs/, stack/)
 #   pylib/     — python package on PYTHONPATH (harness.{narration,validators,…})
 #   contracts/ — bus schemas + YAML (events, routes, channels, *.schema.json)
-#   oe-skills/ — harness-authored OpenEvolve programs (plan/, stuck/)
+#   oe/ — harness-authored OpenEvolve programs (plan/, stuck/)
 #   vendor/    — vendored upstream clones (openevolve, act, graspgen, …)
 #   state/     — runtime state (logs, snapshots, secrets, agents pids)
 #   runs/      — per-trial outputs (gitignored)

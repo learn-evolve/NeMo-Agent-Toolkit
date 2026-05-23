@@ -182,7 +182,7 @@
       "properties": {
         "type": { "const": "service_check" },
         "name": { "type": "string" },
-        "service": { "type": "string", "description": "Harness-supervised service name, usually a CONTINUOUS_SERVICES entry such as low-ingest, maurice_bringup, or goal_router." },
+        "service": { "type": "string", "description": "Harness-supervised service name, usually a CONTINUOUS_SERVICES entry such as low-ingest, maurice_bringup, or brain_harness_bridge." },
         "pid_file": { "type": "string", "description": "Optional explicit pidfile. When omitted, the runner checks state/agents/continuous/<service>.pid and state/agents/<service>.pid." }
       },
       "description": "Health-check a service that must already be supervised by harness up. This leaf never starts or stops processes; it returns SUCCESS if the pidfile points to a live process and FAILURE otherwise."

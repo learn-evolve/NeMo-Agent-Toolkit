@@ -51,6 +51,28 @@ cmd_list() {
   done < <(read_refs)
 }
 
+# Safety guard: only operate on directories that live under HARNESS_VENDOR.
+# Refuses absolute paths outside vendor/ and any path with '..' segments.
+under_vendor() {
+  local dir="$1"
+  local vroot; vroot="$(cd "$HARNESS_VENDOR" 2>/dev/null && pwd -P)" || return 1
+  case "$dir" in *..*) return 1 ;; esac
+  local parent abs
+  parent="$(dirname "$dir")"
+  [ -d "$parent" ] || return 1
+  abs="$(cd "$parent" && pwd -P)/$(basename "$dir")"
+  case "$abs" in
+    "$vroot"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# shallow_clone URL BRANCH DIR — depth=1, blob:none, single-branch.
+shallow_clone() {
+  local url="$1" branch="$2" dir="$3"
+  run git clone --filter=blob:none --depth=1 --single-branch --branch "$branch" "$url" "$dir"
+}
+
 # sync_one NAME URL BRANCH DIR
 sync_one() {
   local name="$1" url="$2" branch="$3" dir="$4"
@@ -63,24 +85,61 @@ sync_one() {
         return 1
       fi
     fi
-    info "$name: cloning $url -> $dir"
-    run git clone --branch "$branch" --single-branch "$url" "$dir"
+    info "$name: cloning $url -> $dir (shallow, blob:none)"
+    shallow_clone "$url" "$branch" "$dir"
     ok "$name: cloned @ $(git -C "$dir" rev-parse --short HEAD)"
     return 0
   fi
 
-  # Existing checkout: verify origin, fetch, hard-reset to origin/<branch>.
+  # Existing checkout: verify origin first.
   local actual_url
   actual_url=$(git -C "$dir" remote get-url origin 2>/dev/null || echo "")
   if [ -n "$actual_url" ] && [ "$actual_url" != "$url" ]; then
     warn "$name: origin is $actual_url (expected $url) — leaving alone"
     return 1
   fi
+
   local before
   before=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
-  info "$name: fetching origin/$branch"
-  run git -C "$dir" fetch --quiet --prune origin "$branch"
-  run git -C "$dir" checkout --quiet "$branch"
+
+  # If the existing repo is a full clone, reclaim disk by re-cloning shallow.
+  local is_shallow
+  is_shallow=$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null || echo "false")
+  if [ "$is_shallow" != "true" ]; then
+    if ! under_vendor "$dir"; then
+      err "$name: $dir is not under vendor/ — refusing to re-clone"
+      return 1
+    fi
+    info "$name: existing checkout is a full clone — re-cloning shallow to reclaim disk"
+    # Surgical: remove only .git so any locally added files (none expected
+    # since refs are force-synced) wouldn't be touched. Then re-init shallow
+    # in a temp dir, move .git into place, and reset working tree.
+    local tmp; tmp="${dir}.shallow.$$"
+    if [ -e "$tmp" ]; then
+      err "$name: temp path $tmp already exists — aborting"
+      return 1
+    fi
+    if ! shallow_clone "$url" "$branch" "$tmp"; then
+      err "$name: shallow re-clone failed; leaving existing checkout intact"
+      run rm -rf "$tmp"
+      return 1
+    fi
+    run rm -rf "$dir/.git"
+    run mv "$tmp/.git" "$dir/.git"
+    run rm -rf "$tmp"
+    run git -C "$dir" reset --hard --quiet "origin/$branch"
+    local after; after=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
+    if [ "$before" = "$after" ]; then
+      ok "$name: shallow-converted @ $after"
+    else
+      ok "$name: shallow-converted $before -> $after"
+    fi
+    return 0
+  fi
+
+  # Already shallow: fast shallow fetch + hard reset.
+  info "$name: fetching origin/$branch (shallow)"
+  run git -C "$dir" fetch --quiet --prune --depth=1 origin "$branch"
   run git -C "$dir" reset --hard --quiet "origin/$branch"
   local after; after=$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo "?")
   if [ "$before" = "$after" ]; then

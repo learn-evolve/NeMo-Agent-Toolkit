@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import time
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -264,6 +265,41 @@ def build_vlm_request(manifest_path: Path) -> Path:
     return out
 
 
+def judge_with_vlm(
+    *,
+    trial_id: str,
+    exp_id: str | None = None,
+    task: str = "",
+    runs_root: Path = RUNS_ROOT,
+    shim_url: str | None = None,
+    timeout_s: float = 60.0,
+) -> Path:
+    manifest = build_final_manifest(trial_id=trial_id, exp_id=exp_id, task=task, runs_root=runs_root)
+    req_path = build_vlm_request(manifest)
+    req = json.loads(req_path.read_text(encoding="utf-8"))
+    url = shim_url or os.environ.get("LLM_SHIM_URL", "http://127.0.0.1:11435/v1/chat/completions")
+    http_req = urllib.request.Request(
+        url,
+        data=json.dumps(req).encode("utf-8"),
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(http_req, timeout=timeout_s) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        content = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or raw)
+    except Exception as exc:
+        content = json.dumps({"success": False, "confidence": 0.0, "failure_reason": str(exc)})
+    out = manifest.with_name("vlm_judgement.json")
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
+        parsed = {"success": False, "confidence": 0.0, "raw": content}
+    out.write_text(json.dumps(parsed, indent=2, default=str) + "\n", encoding="utf-8")
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="harness-evaluate")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -279,6 +315,12 @@ def main(argv: list[str] | None = None) -> int:
     final.add_argument("--exp-id", default=os.environ.get("HARNESS_EXP_ID"))
     final.add_argument("--task", default="")
     final.add_argument("--include-image-b64", action="store_true")
+    judge = sub.add_parser("judge")
+    judge.add_argument("--trial-id", default=os.environ.get("HARNESS_TRIAL_ID", "manual"))
+    judge.add_argument("--exp-id", default=os.environ.get("HARNESS_EXP_ID"))
+    judge.add_argument("--task", default="")
+    judge.add_argument("--shim-url", default=None)
+    judge.add_argument("--timeout-s", type=float, default=60.0)
     args = p.parse_args(argv)
     if args.cmd == "capture":
         row = capture_stage(
@@ -290,6 +332,16 @@ def main(argv: list[str] | None = None) -> int:
             outcome_hint=args.outcome_hint,
         )
         print(row.path)
+        return 0
+    if args.cmd == "judge":
+        out = judge_with_vlm(
+            trial_id=args.trial_id,
+            exp_id=args.exp_id,
+            task=args.task,
+            shim_url=args.shim_url,
+            timeout_s=args.timeout_s,
+        )
+        print(out)
         return 0
     manifest = build_final_manifest(
         trial_id=args.trial_id,

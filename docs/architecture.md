@@ -32,7 +32,7 @@ cloning or mounting `innate-os` inside the harness tree.
 | `harness up --with-motion` | Include motion-capable services and BT runner |
 | `harness down` | Stop supervised stack components |
 | `harness bt ...` | Dispatch to `/home/jetson1/skills/bt-runner/skill.py` |
-| `harness oe ...` | Run OpenEvolve projects under `oe-skills/` |
+| `harness oe ...` | Run OpenEvolve projects under `oe/` |
 | `harness observe` | Snapshot selected Redis/robot observation channels |
 | `harness test-cycle` | Smoke-test skills/agents and imports |
 
@@ -110,7 +110,7 @@ The continuous service table lives in `cmd/stack/up.sh`. Important entries:
 | `narrator` | Optional speech/narration |
 | `maurice_sensors` | Sensor-only ROS bringup |
 | `maurice_bringup` | Full ROS robot bringup, motion-capable |
-| `goal_router` | Redis goals to ROS goals/task prompts |
+| `brain_harness_bridge` | Brain-owned Redis-to-ROS task and goal facade |
 | `task_supervisor` | Progress and completion events |
 | `base_explore` | Leased base search/tracking |
 | `vlm_depth_guide` | VLM/depth correction hints |

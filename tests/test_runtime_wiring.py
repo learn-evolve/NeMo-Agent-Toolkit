@@ -55,7 +55,7 @@ def test_continuous_bt_runner_points_at_existing_tree() -> None:
     up_sh = (ROOT / "cmd/stack/up.sh").read_text()
 
     assert "root.pick_all.json" not in up_sh
-    assert "$HARNESS_ROOT/learning-harness/root.json" in up_sh
+    assert "$HARNESS_ROOT/trees/root.json" in up_sh
     assert (ROOT / "learning-harness/root.json").is_file()
 
 

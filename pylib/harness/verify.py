@@ -125,9 +125,9 @@ def verify_outcome(
         sys.executable, str(skill_path),
         "--task", str(task),
         "--mode", inspect_mode,
-        # Keep verification snappy: skip the cloud VLM call by default so
-        # we don't block exit on brain latency. Callers that want the
-        # full VLM judgement can subprocess inspect_scene directly.
+        # Keep verification snappy: skip the local-shim VLM call by default
+        # so we don't block exit on model latency. Callers that want the full
+        # VLM judgement can subprocess inspect_scene directly.
         "--no-vlm",
         # Short internal timeouts so subprocess overhead stays bounded.
         "--timeout", "0.4",

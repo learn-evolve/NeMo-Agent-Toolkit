@@ -45,7 +45,7 @@ prompt:
     still talking. Your job is to write a concrete, executable plan the
     continuous planner can run NOW.
 
-    Inputs live at ~/.learning-harness/oe-skills/task_plan_synth/context/:
+    Inputs live at ~/.learning-harness/oe/task_plan_synth/context/:
       - refined_prompt.json — {"raw": ..., "refined": ..., "subgoals": [...], "success": ...}
       - explore_telemetry.json — {"window_s": ..., "vision": {...}, "proprio": [...]}
 

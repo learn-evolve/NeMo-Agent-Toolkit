@@ -10,7 +10,7 @@ criteria, expected failure modes, and a tool plan — not just a raw string.
 
 Driven by the wrapper skill `~/skills/prompt_refine/skill.py`. The wrapper
 clones this directory into a per-invocation working copy (e.g.
-`~/.learning-harness/oe-skills/prompt_refine_<id>/`), writes the raw
+`~/.learning-harness/oe/prompt_refine_<id>/`), writes the raw
 prompt into the cloned `initial_program.md` under the `## Raw prompt`
 header, then runs:
 
@@ -30,7 +30,7 @@ harness llm-shim up
 
 # 2. Fill in a raw prompt and run two iterations
 sed -i 's|<the wrapper skill rewrites this line.*|find a yellow block|' \
-  ~/.learning-harness/oe-skills/task_prompt_refine/initial_program.md
+  ~/.learning-harness/oe/task_prompt_refine/initial_program.md
 harness oe run task_prompt_refine --iterations 2
 
 # 3. Inspect the best plan
@@ -52,5 +52,5 @@ template is unusable downstream.
 ## Tool vocabulary
 
 `arm_move_to_xyz`, `base_explore`, `sampling_controller`, `inspect_scene`,
-`observe`, `reset`, `task_supervisor`, `goal_router`,
+`observe`, `reset`, `task_supervisor`, `brain_harness_bridge`,
 `perception_bridge`, `seg_localize_track_node`.

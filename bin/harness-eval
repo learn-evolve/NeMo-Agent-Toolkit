@@ -1,0 +1,1026 @@
+#!/usr/bin/env python3
+"""harness-eval — end-to-end evaluation driver for the 3-tier robot stack.
+
+Reads a YAML scenario, publishes the listed Redis messages in order,
+subscribes to a configured set of response channels, captures camera frames
+at marked checkpoints, and emits a structured output dir under
+`~/.learning-harness/runs/_eval/<timestamp>/`.
+
+The driver does NOT modify any harness state. It only:
+  - publishes scenario-defined messages on Redis
+  - reads `obs.image.cam_1` / `obs.image.cam_2` SHM frame paths from Redis
+  - writes under `runs/_eval/<ts>/`
+
+If Redis is unreachable, the driver still produces a `report.md` containing
+an "infrastructure prerequisite missing: redis" notice so the artifact
+contract is preserved.
+
+Output layout:
+    runs/_eval/<timestamp>/
+      scenario.yaml               # copy of the input scenario
+      transcript.jsonl            # one record per bus message sent OR received
+      frames/
+        step-01-pre.jpg
+        step-01-post.jpg
+        ...
+      report.md                   # the VLM-readable report
+      report.html                 # rendered version with embedded frames
+
+Verdict classification is left to a VLM that reads `report.md`; the driver
+itself never assigns PASS/FAIL.
+
+Usage:
+  harness-eval e2e <scenario.yaml>     # run a scenario end-to-end
+  harness-eval report [<eval-dir>]     # re-render report from a captured run
+  harness-eval list                    # list eval runs by timestamp
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+# --- Path bootstrap so we can import harness.narration if available ---
+_HARNESS_ROOT = Path(
+    os.environ.get("HARNESS_ROOT", Path.home() / ".learning-harness")
+)
+_HARNESS_PY = _HARNESS_ROOT / "pylib"
+if _HARNESS_PY.is_dir() and str(_HARNESS_PY) not in sys.path:
+    sys.path.insert(0, str(_HARNESS_PY))
+
+try:
+    from harness.narration import Narration  # type: ignore[import-not-found]
+except Exception:
+    Narration = None  # type: ignore[assignment]
+
+
+REDIS_URL = os.environ.get("HARNESS_REDIS_URL", "redis://127.0.0.1:6379/0")
+RUNS_ROOT = Path(
+    os.environ.get("HARNESS_RUNS_ROOT", _HARNESS_ROOT / "runs")
+) / "_eval"
+
+CAM_CHANNELS = ("obs.image.cam_1", "obs.image.cam_2")
+
+
+# --------------------------- small utility layer ---------------------------
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _ts_dir() -> str:
+    # Compact, sortable, filesystem-safe stamp.
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _say(nar, text: str, **fields: Any) -> None:
+    if nar is not None:
+        try:
+            nar.say(text, **fields)
+            return
+        except Exception:
+            pass
+    extras = " ".join(f"{k}={v}" for k, v in fields.items())
+    print(f"[harness-eval] {text} {extras}".rstrip(), file=sys.stderr, flush=True)
+
+
+def _harness_head() -> str:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(_HARNESS_ROOT),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
+        return out.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+# --------------------------- redis adapter ---------------------------
+
+
+class RedisBus:
+    """Lightweight wrapper around redis-py with a pubsub listener thread.
+
+    The listener captures every message on the configured channels into a
+    shared list with timestamps. Publish is best-effort.
+    """
+
+    def __init__(self, url: str, *, response_channels: List[str]):
+        self.url = url
+        self.response_channels = list(response_channels)
+        self.client = None
+        self.pubsub = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self.records: List[Dict[str, Any]] = []
+        self.error: Optional[str] = None
+
+    def connect(self) -> bool:
+        try:
+            import redis  # type: ignore
+        except ImportError as exc:
+            self.error = f"redis python module not importable: {exc}"
+            return False
+        try:
+            client = redis.Redis.from_url(
+                self.url,
+                decode_responses=True,
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+            )
+            client.ping()
+        except Exception as exc:
+            self.error = f"redis unreachable at {self.url}: {exc}"
+            return False
+        self.client = client
+        return True
+
+    def start_listener(self) -> None:
+        if self.client is None:
+            return
+        # Always subscribe to cam channels so checkpoint capture can pull
+        # the freshest frame even if it's not in the scenario's wait_for.
+        channels = sorted(set(self.response_channels) | set(CAM_CHANNELS))
+        self.pubsub = self.client.pubsub(ignore_subscribe_messages=True)
+        self.pubsub.subscribe(*channels)
+        self._thread = threading.Thread(
+            target=self._run_listener, name="harness-eval-listener", daemon=True
+        )
+        self._thread.start()
+
+    def _run_listener(self) -> None:
+        assert self.pubsub is not None
+        while not self._stop.is_set():
+            try:
+                msg = self.pubsub.get_message(timeout=0.2)
+            except Exception as exc:
+                # Bus blip; sleep and try again.
+                self.error = f"listener: {exc}"
+                time.sleep(0.1)
+                continue
+            if not msg:
+                continue
+            if msg.get("type") != "message":
+                continue
+            channel = msg.get("channel")
+            data = msg.get("data")
+            payload: Any
+            if isinstance(data, (bytes, bytearray)):
+                data = data.decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(data) if isinstance(data, str) else data
+            except Exception:
+                payload = {"_raw": data}
+            rec = {
+                "ts": time.time(),
+                "ts_iso": _now_iso(),
+                "direction": "rx",
+                "channel": channel,
+                "payload": payload,
+            }
+            with self._lock:
+                self.records.append(rec)
+
+    def publish(self, channel: str, payload: Mapping[str, Any]) -> Dict[str, Any]:
+        rec: Dict[str, Any] = {
+            "ts": time.time(),
+            "ts_iso": _now_iso(),
+            "direction": "tx",
+            "channel": channel,
+            "payload": dict(payload),
+        }
+        if self.client is None:
+            rec["error"] = "redis client not connected"
+            with self._lock:
+                self.records.append(rec)
+            return rec
+        try:
+            body = json.dumps(payload, separators=(",", ":"))
+            n = self.client.publish(channel, body)
+            rec["subscribers"] = int(n)
+        except Exception as exc:
+            rec["error"] = f"publish: {exc}"
+        with self._lock:
+            self.records.append(rec)
+        return rec
+
+    def get_records_since(self, t0: float) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [r for r in self.records if r["ts"] >= t0]
+
+    def all_records(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self.records)
+
+    def latest_cam_path(self, channel: str) -> Optional[str]:
+        """Return the most recent JPEG path for cam_1 / cam_2.
+
+        Prefers a pubsub message captured by the listener; falls back to
+        the `<channel>:last` STRING key in Redis if present.
+        """
+        with self._lock:
+            for r in reversed(self.records):
+                if r.get("channel") == channel and r.get("direction") == "rx":
+                    payload = r.get("payload")
+                    if isinstance(payload, dict):
+                        p = payload.get("path")
+                        if isinstance(p, str) and p:
+                            return p
+        if self.client is not None:
+            try:
+                cached = self.client.get(f"{channel}:last")
+            except Exception:
+                cached = None
+            if cached:
+                try:
+                    blob = json.loads(cached)
+                except Exception:
+                    return None
+                if isinstance(blob, dict):
+                    p = blob.get("path")
+                    if isinstance(p, str) and p:
+                        return p
+        return None
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+        if self.pubsub is not None:
+            try:
+                self.pubsub.close()
+            except Exception:
+                pass
+
+
+# --------------------------- frame capture ---------------------------
+
+
+def _placeholder_jpeg(dst: Path, text: str) -> None:
+    """Write a small placeholder JPEG with an overlay caption.
+
+    Falls back to writing the smallest possible bytes if PIL is missing
+    (still produces a file so the report can reference it).
+    """
+    try:
+        from PIL import Image, ImageDraw  # type: ignore
+
+        img = Image.new("RGB", (640, 360), color=(32, 32, 40))
+        draw = ImageDraw.Draw(img)
+        # Best-effort centered text. No font fallback necessary -- PIL ships
+        # a default bitmap font that's adequate for an overlay caption.
+        draw.text((16, 16), text, fill=(255, 200, 120))
+        img.save(dst, "JPEG", quality=85)
+        return
+    except Exception:
+        pass
+    # Truly minimal fallback so the file exists.
+    dst.write_bytes(b"")
+
+
+def _copy_frame(src: Optional[str], dst: Path, label: str) -> Dict[str, Any]:
+    """Copy a SHM JPEG frame to `dst`. On any failure, write a placeholder.
+
+    Returns a dict describing the outcome (for the transcript).
+    """
+    info: Dict[str, Any] = {"dst": str(dst), "label": label}
+    if not src:
+        info["status"] = "placeholder"
+        info["reason"] = "no frame within deadline"
+        _placeholder_jpeg(dst, f"no frame within deadline ({label})")
+        return info
+    sp = Path(src)
+    if not sp.is_file():
+        info["status"] = "placeholder"
+        info["reason"] = f"shm path not found: {src}"
+        _placeholder_jpeg(dst, f"missing shm path ({label})")
+        return info
+    try:
+        shutil.copyfile(sp, dst)
+        info["status"] = "copied"
+        info["src"] = str(sp)
+        info["bytes"] = dst.stat().st_size
+    except Exception as exc:
+        info["status"] = "placeholder"
+        info["reason"] = f"copy failed: {exc}"
+        _placeholder_jpeg(dst, f"copy failed ({label})")
+    return info
+
+
+def _capture_checkpoint(
+    bus: Optional[RedisBus],
+    frames_dir: Path,
+    step_idx: int,
+    when: str,
+) -> List[Dict[str, Any]]:
+    """Capture cam_1 + cam_2 frames at a checkpoint. Returns capture info list."""
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    results: List[Dict[str, Any]] = []
+    for cam_idx, ch in enumerate(CAM_CHANNELS, start=1):
+        # Filename convention from the spec: step-N-pre.jpg / step-N-post.jpg.
+        # If both cameras are captured, we additionally tag cam_idx for cam_2.
+        if cam_idx == 1:
+            name = f"step-{step_idx:02d}-{when}.jpg"
+        else:
+            name = f"step-{step_idx:02d}-{when}-cam{cam_idx}.jpg"
+        dst = frames_dir / name
+        path = bus.latest_cam_path(ch) if bus is not None else None
+        info = _copy_frame(path, dst, label=f"{when} {ch}")
+        info["channel"] = ch
+        info["step"] = step_idx
+        info["when"] = when
+        results.append(info)
+    return results
+
+
+# --------------------------- scenario execution ---------------------------
+
+
+def _load_yaml(path: Path) -> Dict[str, Any]:
+    import yaml  # type: ignore
+
+    with path.open("r", encoding="utf-8") as fh:
+        return yaml.safe_load(fh) or {}
+
+
+def _payload_matches(payload: Any, want: Mapping[str, Any]) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    for k, v in want.items():
+        if k not in payload:
+            return False
+        if payload[k] != v:
+            return False
+    return True
+
+
+def _substitute_vars(payload: Any, vars: Mapping[str, Any]) -> Any:
+    """Replace `$VAR` tokens in string values from the running vars dict."""
+    if isinstance(payload, str):
+        if payload.startswith("$"):
+            key = payload[1:]
+            if key in vars:
+                return vars[key]
+        return payload
+    if isinstance(payload, dict):
+        return {k: _substitute_vars(v, vars) for k, v in payload.items()}
+    if isinstance(payload, list):
+        return [_substitute_vars(v, vars) for v in payload]
+    return payload
+
+
+def _extract_vars(payload: Any, current: Dict[str, Any]) -> None:
+    """Stash common identifiers (trial_id) so later steps can reference them."""
+    if not isinstance(payload, Mapping):
+        return
+    tid = payload.get("trial_id")
+    if isinstance(tid, str) and tid:
+        current["LAST_TRIAL_ID"] = tid
+
+
+def _wait_for(
+    bus: RedisBus,
+    *,
+    any_of: List[str],
+    match_payload: Optional[Mapping[str, Any]],
+    timeout_s: float,
+    t0: float,
+) -> List[Dict[str, Any]]:
+    """Wait until at least one matching record appears, or timeout. Returns matches captured up to deadline."""
+    deadline = t0 + timeout_s
+    matched: List[Dict[str, Any]] = []
+    matched_any = False
+    while time.time() < deadline:
+        for r in bus.get_records_since(t0):
+            if r.get("direction") != "rx":
+                continue
+            if r.get("channel") not in any_of:
+                continue
+            if match_payload is not None and not _payload_matches(
+                r.get("payload"), match_payload
+            ):
+                continue
+            # Dedup by (ts, channel) so we don't list the same record twice.
+            key = (r["ts"], r["channel"])
+            if not any((m["ts"], m["channel"]) == key for m in matched):
+                matched.append(r)
+                matched_any = True
+        if matched_any:
+            # Give the bus a small tail-window so we capture rapid follow-ups.
+            time.sleep(0.05)
+            break
+        time.sleep(0.05)
+    # Final sweep — drain anything that came in during the tail-window.
+    for r in bus.get_records_since(t0):
+        if r.get("direction") != "rx":
+            continue
+        if r.get("channel") not in any_of:
+            continue
+        if match_payload is not None and not _payload_matches(
+            r.get("payload"), match_payload
+        ):
+            continue
+        key = (r["ts"], r["channel"])
+        if not any((m["ts"], m["channel"]) == key for m in matched):
+            matched.append(r)
+    return matched
+
+
+def _expected_channels_from(scenario: Mapping[str, Any]) -> List[str]:
+    exp = scenario.get("expected_channels") or []
+    return [str(c) for c in exp]
+
+
+def _response_channels_from(scenario: Mapping[str, Any]) -> List[str]:
+    chans: set[str] = set()
+    for step in scenario.get("steps") or []:
+        wf = step.get("wait_for") or {}
+        for c in wf.get("any_of") or []:
+            chans.add(str(c))
+    for c in _expected_channels_from(scenario):
+        chans.add(c)
+    return sorted(chans)
+
+
+def run_scenario(scenario_path: Path) -> Path:
+    """Run a scenario end-to-end. Returns the eval-run directory path."""
+    scenario = _load_yaml(scenario_path)
+
+    out_dir = RUNS_ROOT / _ts_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    frames_dir = out_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    # Copy scenario verbatim.
+    try:
+        shutil.copyfile(scenario_path, out_dir / "scenario.yaml")
+    except Exception:
+        # Fallback: dump our parsed copy.
+        (out_dir / "scenario.yaml").write_text(
+            json.dumps(scenario, indent=2), encoding="utf-8"
+        )
+
+    transcript_path = out_dir / "transcript.jsonl"
+
+    nar = None
+    if Narration is not None:
+        try:
+            nar = Narration("harness-eval")
+        except Exception:
+            nar = None
+
+    _say(nar, "eval.begin",
+         scenario=str(scenario_path), out_dir=str(out_dir))
+
+    response_channels = _response_channels_from(scenario)
+    bus = RedisBus(REDIS_URL, response_channels=response_channels)
+    redis_ok = bus.connect()
+    if redis_ok:
+        bus.start_listener()
+        _say(nar, "redis.connected", url=REDIS_URL,
+             channels=",".join(response_channels))
+        # Small settle so SUBSCRIBE acks land before we start publishing.
+        time.sleep(0.1)
+    else:
+        _say(nar, "redis.unavailable", error=bus.error or "unknown")
+
+    # Per-run variables, used for `$LAST_TRIAL_ID`-style substitution.
+    vars: Dict[str, Any] = {}
+    step_results: List[Dict[str, Any]] = []
+
+    steps = scenario.get("steps") or []
+    for i, step in enumerate(steps, start=1):
+        send = step.get("send") or {}
+        channel = str(send.get("channel") or "")
+        raw_payload = send.get("payload") or {}
+        payload = _substitute_vars(raw_payload, vars)
+        wait_cfg = step.get("wait_for") or {}
+        any_of = [str(c) for c in (wait_cfg.get("any_of") or [])]
+        match_payload = wait_cfg.get("match_payload")
+        timeout_s = float(wait_cfg.get("timeout_s") or 5.0)
+        capture_frames = bool(step.get("capture_frames"))
+
+        # PRE-frames (before publishing).
+        pre_caps: List[Dict[str, Any]] = []
+        if capture_frames:
+            pre_caps = _capture_checkpoint(
+                bus if redis_ok else None, frames_dir, i, "pre"
+            )
+
+        t_send = time.time()
+        sent_rec: Dict[str, Any]
+        if redis_ok and channel:
+            sent_rec = bus.publish(channel, payload)
+        else:
+            sent_rec = {
+                "ts": t_send,
+                "ts_iso": _now_iso(),
+                "direction": "tx",
+                "channel": channel,
+                "payload": payload,
+                "error": "redis client not connected" if not redis_ok else "no channel",
+            }
+            # Still record the intended send for the transcript.
+            with bus._lock if redis_ok else threading.Lock():
+                bus.records.append(sent_rec) if redis_ok else None
+
+        _say(nar, "step.send", step=i, channel=channel,
+             timeout_s=timeout_s)
+
+        # Wait for the matching responses.
+        if redis_ok and any_of:
+            matches = _wait_for(
+                bus,
+                any_of=any_of,
+                match_payload=match_payload,
+                timeout_s=timeout_s,
+                t0=t_send,
+            )
+        else:
+            matches = []
+            # Even without Redis, respect the timeout so the run isn't instant.
+            if not redis_ok:
+                time.sleep(min(0.2, timeout_s))
+
+        # Stash trial_id from any matched response that carries one.
+        for m in matches:
+            _extract_vars(m.get("payload"), vars)
+        # Also from the send itself (some scenarios substitute on round-trip).
+        _extract_vars(payload, vars)
+
+        # POST-frames.
+        post_caps: List[Dict[str, Any]] = []
+        if capture_frames:
+            post_caps = _capture_checkpoint(
+                bus if redis_ok else None, frames_dir, i, "post"
+            )
+
+        step_results.append({
+            "index": i,
+            "send": sent_rec,
+            "wait_for": {
+                "any_of": any_of,
+                "match_payload": match_payload,
+                "timeout_s": timeout_s,
+            },
+            "matches": matches,
+            "frames": {
+                "pre": pre_caps,
+                "post": post_caps,
+            },
+            "capture_frames": capture_frames,
+        })
+
+    # Stop listener and persist transcript.
+    if redis_ok:
+        bus.stop()
+
+    with transcript_path.open("w", encoding="utf-8") as fh:
+        for r in bus.all_records() if redis_ok else []:
+            fh.write(json.dumps(r, separators=(",", ":")) + "\n")
+        # If redis was down, still record the intended sends.
+        if not redis_ok:
+            for s in step_results:
+                fh.write(json.dumps(s["send"], separators=(",", ":")) + "\n")
+
+    # Build the report.
+    summary = {
+        "scenario": scenario,
+        "scenario_path": str(scenario_path),
+        "out_dir": str(out_dir),
+        "harness_head": _harness_head(),
+        "ts_iso": _now_iso(),
+        "redis_ok": redis_ok,
+        "redis_error": bus.error if not redis_ok else None,
+        "expected_channels": _expected_channels_from(scenario),
+        "step_results": step_results,
+        "all_records": bus.all_records() if redis_ok else [],
+    }
+    (out_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, default=str), encoding="utf-8"
+    )
+
+    write_report(out_dir, summary)
+    _say(nar, "eval.done", out_dir=str(out_dir))
+    return out_dir
+
+
+# --------------------------- report rendering ---------------------------
+
+
+def _fenced_json(obj: Any) -> str:
+    try:
+        return "```json\n" + json.dumps(obj, indent=2, default=str) + "\n```"
+    except Exception:
+        return "```\n" + str(obj) + "\n```"
+
+
+def write_report(out_dir: Path, summary: Mapping[str, Any]) -> Path:
+    scenario = summary.get("scenario") or {}
+    scenario_name = scenario.get("name") or out_dir.name
+    description = scenario.get("description") or ""
+    expected = list(summary.get("expected_channels") or [])
+    redis_ok = bool(summary.get("redis_ok"))
+    step_results = summary.get("step_results") or []
+    all_records = summary.get("all_records") or []
+
+    fired: set[str] = set()
+    for r in all_records:
+        if r.get("direction") == "rx":
+            ch = r.get("channel")
+            if isinstance(ch, str):
+                fired.add(ch)
+    fired_list = sorted(fired)
+    not_fired = [c for c in expected if c not in fired]
+
+    front = {
+        "scenario": scenario_name,
+        "description": description,
+        "ts": summary.get("ts_iso"),
+        "harness_head": summary.get("harness_head"),
+        "redis_ok": redis_ok,
+        "expected_channels": expected,
+        "fired_channels": fired_list,
+        "expected_not_fired": not_fired,
+    }
+    if not redis_ok:
+        front["infrastructure_prerequisite_missing"] = "redis"
+        front["redis_error"] = summary.get("redis_error")
+
+    lines: List[str] = []
+    # YAML front-matter — keep it plain-text and machine-readable.
+    lines.append("---")
+    try:
+        import yaml  # type: ignore
+        lines.append(yaml.safe_dump(front, sort_keys=False, default_flow_style=False).rstrip())
+    except Exception:
+        for k, v in front.items():
+            lines.append(f"{k}: {json.dumps(v, default=str)}")
+    lines.append("---")
+    lines.append("")
+    lines.append(f"# Eval report — {scenario_name}")
+    lines.append("")
+    if description:
+        lines.append(f"> {description}")
+        lines.append("")
+
+    if not redis_ok:
+        lines.append("## infrastructure prerequisite missing: redis")
+        lines.append("")
+        lines.append(
+            "The eval driver could not reach Redis at "
+            f"`{REDIS_URL}`. The scenario was NOT executed against the bus; "
+            "this report exists only so downstream tooling has a stable artifact."
+        )
+        lines.append("")
+        lines.append(f"Underlying error: `{summary.get('redis_error')}`")
+        lines.append("")
+        lines.append("To re-run once the bus is up:")
+        lines.append("")
+        lines.append("```sh")
+        lines.append(f"harness eval e2e {summary.get('scenario_path')}")
+        lines.append("```")
+        lines.append("")
+
+    # Per-step blocks.
+    for step in step_results:
+        idx = int(step.get("index") or 0)
+        sent = step.get("send") or {}
+        matches = step.get("matches") or []
+        frames = step.get("frames") or {}
+        pre = frames.get("pre") or []
+        post = frames.get("post") or []
+        channel = sent.get("channel") or "?"
+        wait_cfg = step.get("wait_for") or {}
+        timeout_s = wait_cfg.get("timeout_s")
+
+        lines.append(f"## Step {idx}: send `{channel}`")
+        lines.append("")
+        lines.append("### Sent")
+        lines.append("")
+        lines.append(_fenced_json({
+            "channel": sent.get("channel"),
+            "payload": sent.get("payload"),
+            "ts": sent.get("ts_iso"),
+            "subscribers": sent.get("subscribers"),
+            "error": sent.get("error"),
+        }))
+        lines.append("")
+        lines.append(f"### Observed (within {timeout_s}s deadline)")
+        lines.append("")
+        if matches:
+            lines.append(_fenced_json([
+                {
+                    "channel": m.get("channel"),
+                    "ts": m.get("ts_iso"),
+                    "payload": m.get("payload"),
+                }
+                for m in matches
+            ]))
+        else:
+            lines.append(_fenced_json([]))
+            lines.append("")
+            lines.append("_No matching response observed within the deadline._")
+        lines.append("")
+        lines.append("### Frames")
+        lines.append("")
+        if pre or post:
+            # Primary frame (cam_1) embedded inline with the canonical name
+            # `frames/step-N-pre.jpg` / `frames/step-N-post.jpg`. Any cam_2
+            # frames are listed below as supplementary references.
+            primary_pre = next(
+                (p for p in pre if p.get("channel") == "obs.image.cam_1"),
+                pre[0] if pre else None,
+            )
+            primary_post = next(
+                (p for p in post if p.get("channel") == "obs.image.cam_1"),
+                post[0] if post else None,
+            )
+            if primary_pre:
+                pre_path = Path(primary_pre["dst"]).name
+                lines.append(f"![pre](frames/{pre_path})")
+            if primary_post:
+                post_path = Path(primary_post["dst"]).name
+                lines.append(f"![post](frames/{post_path})")
+            extras = [
+                f for f in (pre + post)
+                if f.get("channel") == "obs.image.cam_2"
+            ]
+            if extras:
+                lines.append("")
+                lines.append("_cam_2 supplementary frames:_")
+                for f in extras:
+                    name = Path(f["dst"]).name
+                    lines.append(f"- `frames/{name}` ({f.get('status')})")
+            lines.append("")
+            # Verbose capture info so a VLM can tell "no frame" apart from
+            # "real frame from /dev/shm".
+            lines.append(_fenced_json({
+                "pre": pre,
+                "post": post,
+            }))
+        else:
+            lines.append("_no frames captured for this step_")
+        lines.append("")
+        lines.append("### Verdict (pending VLM review)")
+        lines.append("")
+        lines.append(
+            "VLM: Given the sent payload, the observed responses, the pre/post "
+            "frames, and the scenario's expectations, classify this step as "
+            "**PASS / DEGRADED / FAIL** and explain in one sentence."
+        )
+        lines.append("")
+        lines.append("- [ ] PASS")
+        lines.append("- [ ] DEGRADED")
+        lines.append("- [ ] FAIL")
+        lines.append("")
+        lines.append("Rationale: _<one sentence>_")
+        lines.append("")
+
+    # Scenario verdict.
+    lines.append("## Scenario verdict (pending VLM review)")
+    lines.append("")
+    lines.append("Per-step verdicts (fill in after reviewing the step blocks above):")
+    lines.append("")
+    for step in step_results:
+        idx = int(step.get("index") or 0)
+        channel = (step.get("send") or {}).get("channel") or "?"
+        lines.append(f"- Step {idx} (`{channel}`): _PENDING_")
+    lines.append("")
+    lines.append("Expected channels matrix:")
+    lines.append("")
+    for ch in expected:
+        mark = "x" if ch in fired else " "
+        lines.append(f"- [{mark}] `{ch}`")
+    lines.append("")
+    lines.append(
+        "VLM: based on the per-step PASS/DEGRADED/FAIL above and the channel "
+        "matrix, give a one-line overall verdict for the whole scenario."
+    )
+    lines.append("")
+    lines.append("Overall: _<PASS / DEGRADED / FAIL + one sentence>_")
+    lines.append("")
+
+    md = "\n".join(lines)
+    report_md = out_dir / "report.md"
+    report_md.write_text(md, encoding="utf-8")
+
+    # Optional HTML render with embedded frames so the artifact is self-contained.
+    try:
+        _write_html(out_dir, summary, md)
+    except Exception as exc:
+        # Best-effort only; never block on HTML.
+        (out_dir / "report.html.error").write_text(str(exc), encoding="utf-8")
+
+    return report_md
+
+
+def _embed_image_b64(path: Path) -> Optional[str]:
+    try:
+        data = path.read_bytes()
+    except Exception:
+        return None
+    if not data:
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _write_html(out_dir: Path, summary: Mapping[str, Any], md_text: str) -> Path:
+    """Render a stand-alone HTML version with frames inlined as data: URIs."""
+    frames_dir = out_dir / "frames"
+    img_map: Dict[str, str] = {}
+    if frames_dir.is_dir():
+        for p in sorted(frames_dir.iterdir()):
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                uri = _embed_image_b64(p)
+                if uri:
+                    img_map[p.name] = uri
+
+    # Cheap markdown -> HTML: paragraphs, headings, code fences, images. We
+    # intentionally do NOT depend on a markdown library.
+    out: List[str] = []
+    out.append("<!doctype html><html><head><meta charset='utf-8'>")
+    out.append("<title>eval report</title>")
+    out.append("<style>body{font:14px/1.5 -apple-system,Segoe UI,sans-serif;"
+               "max-width:900px;margin:2em auto;padding:0 1em;color:#222}"
+               "pre{background:#f4f4f8;padding:.6em;border-radius:6px;"
+               "overflow:auto;font-size:12px}img{max-width:100%;border:1px solid #ddd;"
+               "border-radius:4px;margin:.4em 0}h2{border-top:1px solid #ddd;"
+               "padding-top:.6em;margin-top:1.6em}h1{margin-top:0}"
+               "code{background:#f4f4f8;padding:.1em .3em;border-radius:3px}"
+               ".meta{background:#fff8e1;padding:.6em;border-left:3px solid #f0c419}"
+               "</style></head><body>")
+
+    in_code = False
+    for line in md_text.split("\n"):
+        if line.startswith("```"):
+            if in_code:
+                out.append("</pre>")
+                in_code = False
+            else:
+                out.append("<pre>")
+                in_code = True
+            continue
+        if in_code:
+            out.append(html.escape(line))
+            continue
+        # Inline image (markdown ![alt](path))
+        if line.startswith("![") and "](" in line and line.endswith(")"):
+            alt = line[2:line.index("](")]
+            path = line[line.index("](")+2:-1]
+            base = Path(path).name
+            uri = img_map.get(base)
+            if uri:
+                out.append(f"<img alt='{html.escape(alt)}' src='{uri}'>")
+            else:
+                out.append(f"<p><em>missing frame: {html.escape(path)}</em></p>")
+            continue
+        if line.startswith("# "):
+            out.append(f"<h1>{html.escape(line[2:])}</h1>")
+        elif line.startswith("## "):
+            out.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line.startswith("### "):
+            out.append(f"<h3>{html.escape(line[4:])}</h3>")
+        elif line.startswith("> "):
+            out.append(f"<blockquote>{html.escape(line[2:])}</blockquote>")
+        elif line.startswith("- "):
+            out.append(f"<li>{html.escape(line[2:])}</li>")
+        elif line == "---":
+            out.append("<hr>")
+        elif not line.strip():
+            out.append("<p></p>")
+        else:
+            out.append(f"<p>{html.escape(line)}</p>")
+    out.append("</body></html>")
+    dst = out_dir / "report.html"
+    dst.write_text("\n".join(out), encoding="utf-8")
+    return dst
+
+
+# --------------------------- subcommands ---------------------------
+
+
+def cmd_e2e(args: argparse.Namespace) -> int:
+    scenario_path = Path(args.scenario).resolve()
+    if not scenario_path.is_file():
+        # Allow short names like "smoke" pointing into contracts/eval-scenarios/.
+        alt = _HARNESS_ROOT / "contracts" / "eval-scenarios" / f"{args.scenario}.yaml"
+        if alt.is_file():
+            scenario_path = alt
+        else:
+            print(f"harness-eval: scenario not found: {args.scenario}", file=sys.stderr)
+            return 2
+    out_dir = run_scenario(scenario_path)
+    print(str(out_dir))
+    return 0
+
+
+def _resolve_eval_dir(arg: Optional[str]) -> Optional[Path]:
+    if arg:
+        p = Path(arg)
+        if p.is_dir():
+            return p
+        p2 = RUNS_ROOT / arg
+        if p2.is_dir():
+            return p2
+        return None
+    if not RUNS_ROOT.is_dir():
+        return None
+    candidates = sorted([p for p in RUNS_ROOT.iterdir() if p.is_dir()])
+    if not candidates:
+        return None
+    return candidates[-1]
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    eval_dir = _resolve_eval_dir(args.eval_dir)
+    if eval_dir is None:
+        print("harness-eval: no eval runs found under "
+              f"{RUNS_ROOT}", file=sys.stderr)
+        return 2
+    summary_path = eval_dir / "summary.json"
+    if not summary_path.is_file():
+        print(f"harness-eval: summary.json missing in {eval_dir}", file=sys.stderr)
+        return 2
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    write_report(eval_dir, summary)
+    print(str(eval_dir / "report.md"))
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    if not RUNS_ROOT.is_dir():
+        print(f"(no eval runs under {RUNS_ROOT})")
+        return 0
+    rows = []
+    for p in sorted(RUNS_ROOT.iterdir()):
+        if not p.is_dir():
+            continue
+        rep = p / "report.md"
+        scen = p / "scenario.yaml"
+        scen_name = ""
+        if scen.is_file():
+            try:
+                import yaml  # type: ignore
+                scen_name = (yaml.safe_load(scen.read_text(encoding="utf-8")) or {}).get("name", "")
+            except Exception:
+                scen_name = ""
+        rows.append((p.name, scen_name, "yes" if rep.is_file() else "no"))
+    if not rows:
+        print(f"(no eval runs under {RUNS_ROOT})")
+        return 0
+    width = max((len(r[0]) for r in rows), default=12)
+    for ts, name, has_rep in rows:
+        print(f"{ts:<{width}}  {name or '-':<24}  report={has_rep}")
+    return 0
+
+
+def build_argparser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="harness-eval",
+        description="End-to-end evaluation driver for the 3-tier robot stack.",
+    )
+    sub = ap.add_subparsers(dest="sub", required=True)
+
+    p_e2e = sub.add_parser("e2e", help="run a scenario end-to-end")
+    p_e2e.add_argument("scenario",
+                       help="path to scenario.yaml (or a name resolvable under "
+                            "contracts/eval-scenarios/)")
+    p_e2e.set_defaults(func=cmd_e2e)
+
+    p_rep = sub.add_parser("report", help="re-render report.md for an eval run")
+    p_rep.add_argument("eval_dir", nargs="?", default=None,
+                       help="path or timestamp dir; defaults to the most recent run")
+    p_rep.set_defaults(func=cmd_report)
+
+    p_ls = sub.add_parser("list", help="list eval runs")
+    p_ls.set_defaults(func=cmd_list)
+
+    return ap
+
+
+def main(argv: List[str]) -> int:
+    ap = build_argparser()
+    args = ap.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

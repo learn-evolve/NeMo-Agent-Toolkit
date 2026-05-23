@@ -33,7 +33,10 @@ routes:
 
   "evt.attempt.failure":
     - log-stream
-    - on-streak: { count: 1, target: high-skill-author }   # demo: fire on every failure
+    - on-streak: { count: 5, target: high-skill-author }   # production: 5× streak on same skill
+
+  "evt.attempt.success":
+    - log-stream
 
   # Continuous-planner status events — observed by mid-corrector + logged.
   # log-stream is the only on-disk writer; mid-corrector consumes via buffer.

@@ -7,7 +7,7 @@
   evaluator.py.
 
   Inputs (placed by the calling skill plan_synth at
-  ~/.learning-harness/oe-skills/task_plan_synth/context/):
+  ~/.learning-harness/oe/task_plan_synth/context/):
     - refined_prompt.json — output of OE seed-1 (prompt_refine)
         {"raw": "...", "refined": "...", "subgoals": [...], "success": "..."}
     - explore_telemetry.json — recent obs.proprio + obs.vision tail

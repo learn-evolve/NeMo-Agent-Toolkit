@@ -51,7 +51,7 @@ bounded.
 
 ## OpenEvolve Projects
 
-`oe-skills/` contains deterministic-rubric OpenEvolve projects:
+`oe/` contains deterministic-rubric OpenEvolve projects:
 
 | Project | Purpose |
 | --- | --- |

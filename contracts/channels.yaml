@@ -84,8 +84,8 @@ channels:
   # ──────────── Control / Continuous-planner interface ────────────
   #
   # The continuous services (task_filter_node, sampling_controller,
-  # base_explore, goal_router, task_supervisor, vlm_depth_guide) are the
-  # real planner. They run forever and react to small bus messages.
+  # base_explore, brain_harness_bridge, task_supervisor, vlm_depth_guide)
+  # are the real planner. They run forever and react to small bus messages.
   # The BT planner (bt-runner) does NOT call blocking arm/perception
   # skills; it sets the task, watches progress events, and decides when
   # to stop the trial or escalate.
@@ -100,8 +100,8 @@ channels:
       crate_xyz: "[float, float, float]?"
       meta: object?
     purpose: |
-      Set the focus task for the continuous planner. goal_router bridges
-      this to ROS /task/prompt (std_msgs/String) so task_filter_node
+      Set the focus task for the continuous planner. brain_harness_bridge
+      bridges this to ROS /task/prompt (std_msgs/String) so task_filter_node
       reparses its focus color/shape at runtime. Either {color, shape} or
       {prompt} must be provided.
 
@@ -120,8 +120,9 @@ channels:
     purpose: |
       One-shot Cartesian goal that supersedes task_filter for ~3s. Sources:
       task_supervisor (color-cycle refocus), vlm_depth_guide (stuck-correction),
-      a human (manual override). goal_router forwards as /arm_goal PoseStamped
-      AND pulses /arm_goal_override_active so task_filter yields publication.
+      a human (manual override). brain_harness_bridge forwards as /arm_goal
+      PoseStamped AND pulses /arm_goal_override_active so task_filter yields
+      publication.
 
   - name: ctl.task.complete
     direction: bot→bus
@@ -273,6 +274,21 @@ channels:
     payload: { trial_id: str, attempt: int, reason: str }
     purpose: One attempt within a trial failed. Streak triggers high-skill-author.
 
+  - name: evt.attempt.success
+    direction: bus→bus
+    payload:
+      trial_id: str
+      exp_id: str?
+      attempt: int
+      skill: str
+      rc: int?
+      elapsed_s: float?
+      log: str?
+    purpose: |
+      One skill-chain step within a trial completed successfully. log-stream
+      records it for trial replay, and data-harvester uses the newest
+      attempt.success event as the preferred grasp/sample timestamp.
+
   - name: evt.postmortem.complete
     direction: bus→bus
     payload:
@@ -402,7 +418,7 @@ channels:
       degraded: "bool?"         # true when OE failed and raw was echoed as plan
     purpose: |
       Structured plan derived from a raw ctl.voice.task prompt via the
-      prompt_refine skill (which clones oe-skills/task_prompt_refine and
+      prompt_refine skill (which clones oe/task_prompt_refine and
       runs `harness oe run --iterations 2`). The BT planner consumes
       refined_plan instead of the raw operator string. Published once per
       invocation; degraded=true means the raw prompt was echoed because OE

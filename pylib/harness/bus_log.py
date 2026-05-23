@@ -36,8 +36,8 @@ narrator's existing filter drops `event in {health.tick, bt.tick,
 narration.metric}` and `agent == narrator` so we don't infinitely loop. Heavy
 high-rate events (e.g. per-tick heartbeats) should keep their existing event
 name `heartbeat` and add `level="info"` — narrator will still receive them
-but its 4s cooldown + Haiku dedup keeps the spoken output quiet unless the
-content actually changed.
+but its 4s cooldown plus narrator-side dedup keeps the spoken output quiet
+unless the content actually changed.
 
 ## Why best-effort Redis publish
 

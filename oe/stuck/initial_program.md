@@ -2,7 +2,7 @@
   initial_program.md — seed debug plan for `harness oe stuck`.
 
   Context bundle dropped by oe_gather_context.py lives at:
-    ~/.learning-harness/oe-skills/stuck/context/
+    ~/.learning-harness/oe/stuck/context/
         manifest.json           — index + summary stats
         note.txt                — operator note (may be empty)
         recent_failures.md      — last N failing trials (skill, reason, paths)
@@ -47,7 +47,7 @@ postmortem failure instead of re-running the same trial blindly.
 1. Inspect `/home/jetson1/.learning-harness/runs/exp-final/trials/final-t1/trial.json`
    and `log.jsonl` with `python3 -m json.tool` plus `tail -n 200` to capture
    the exact `wave` exit reason and any `evt.log` error.
-2. Run `harness bt validate ~/.learning-harness/learning-harness/root.json`
+2. Run `harness bt validate ~/.learning-harness/trees/root.json`
    and `harness status` to confirm the orchestration layer was valid before
    blaming the skill.
 3. Publish a manual postmortem trigger with `redis-cli publish

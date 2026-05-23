@@ -125,9 +125,9 @@ Codex to emit. This is compatibility glue, not a real Anthropic Code session.
 `harness oe run <project>` expects:
 
 ```text
-oe-skills/<project>/initial_program.*
-oe-skills/<project>/evaluator.py
-oe-skills/<project>/config.yaml
+oe/<project>/initial_program.*
+oe/<project>/evaluator.py
+oe/<project>/config.yaml
 ```
 
 It then runs:
@@ -154,14 +154,14 @@ arguments take precedence.
 `runs/` and writes:
 
 ```text
-oe-skills/stuck/context/manifest.json
-oe-skills/stuck/context/recent_failures.md
-oe-skills/stuck/context/already_tried.md
-oe-skills/stuck/context/narration_tail.txt
-oe-skills/stuck/context/trials/<id>/...
+oe/stuck/context/manifest.json
+oe/stuck/context/recent_failures.md
+oe/stuck/context/already_tried.md
+oe/stuck/context/narration_tail.txt
+oe/stuck/context/trials/<id>/...
 ```
 
-The evolved program is scored by `oe-skills/stuck/evaluator.py`.
+The evolved program is scored by `oe/stuck/evaluator.py`.
 
 ## Local Python Helpers
 

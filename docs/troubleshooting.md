@@ -105,7 +105,7 @@ OpenEvolve model selection comes from `HARNESS_OE_MODEL`, falling back to
 ## Behavior Tree Validation Fails
 
 ```sh
-harness bt validate /home/jetson1/.learning-harness/learning-harness/root.json
+harness bt validate /home/jetson1/.learning-harness/trees/root.json
 uv run pytest tests/test_bt_assets.py
 ```
 
@@ -168,4 +168,4 @@ find "$latest" -maxdepth 3 -type f | sort
 
 The context gatherer copies recent failing trial metadata, log tails,
 narration tails, and postmortem proposals into
-`oe-skills/stuck/context/` before the OE run.
+`oe/stuck/context/` before the OE run.

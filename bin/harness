@@ -39,17 +39,21 @@ commands:
   learn <sub>             3-tier orchestrator:           start | stop | status | replan
   episode <sub>           manual HF push for a trial:    close <trial-dir>
   evaluate <sub>          stage evaluator:               capture | finalize
+  eval <sub>              end-to-end eval framework:     e2e | report | list
   hf <sub>                unified HF push:               trial | skill | experiment | messages
   reset                   request bot reset + snapshot to state/snapshots/
   observe                 one-shot read of obs_bridge state from the bus
   plan <mode>             dispatch a planner:            online | offline
   bt <sub>                behavior trees (bt-runner):    validate | run | apply-patch | respond
   start [--tree PATH|--smoke] launch the BT to rule them all
-                          (default: learning-harness/root.json)
+                          (default: trees/root.json)
   exp <sub>               experiment lifecycle:          plan | run | consolidate | eval
   test-cycle [--only L]   smoke-test every skill + agent (docstring, import,
                           narration import, --help, serve smoke if redis is up)
-  doctor                  sanity-check the install; non-zero exit on problems
+  inventory [--json]      print the canonical skill/agent inventory (parsed
+                          from SKILL.md / AGENT.md YAML frontmatter)
+  doctor                  sanity-check the install + inventory; non-zero exit
+                          on STUB SUCCESS.md or inventory drift
   path                    print the harness root
   help                    this message
 
@@ -93,21 +97,22 @@ case "$cmd" in
   learn)   exec bash "$CMD/learn/learn.sh" "$@" ;;
   episode) exec bash "$CMD/learn/episode.sh" "$@" ;;
   evaluate) exec bash "$CMD/learn/evaluate.sh" "$@" ;;
+  eval) exec bash "$CMD/learn/eval.sh" "$@" ;;
   reset)   exec bash "$CMD/learn/reset.sh" "$@" ;;
   observe) exec bash "$CMD/learn/observe.sh" "$@" ;;
   plan)    exec bash "$CMD/learn/plan.sh" "$@" ;;
   bt)      exec bash "$CMD/learn/bt.sh" "$@" ;;
   start)
-    # The BT to rule them all. Defaults to learning-harness/root.json;
+    # The BT to rule them all. Defaults to trees/root.json;
     # pass --tree <path> to launch a different one (e.g. smoke-root.json).
     # --quiet silences the narrator (HARNESS_NARRATOR_QUIET=1); audio is
     # ON by default so Maurice talks through events as they happen.
-    tree="$ROOT/learning-harness/root.json"
+    tree="$ROOT/trees/root.json"
     extra=()
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --tree) tree="$2"; shift 2 ;;
-        --smoke) tree="$ROOT/learning-harness/smoke-root.json"; shift ;;
+        --smoke) tree="$ROOT/trees/smoke-root.json"; shift ;;
         --quiet) export HARNESS_NARRATOR_QUIET=1; shift ;;
         --audio) unset HARNESS_NARRATOR_QUIET; shift ;;
         *) extra+=("$1"); shift ;;
@@ -118,6 +123,7 @@ case "$cmd" in
   exp)     exec bash "$CMD/learn/exp.sh" "$@" ;;
   hf)      exec bash "$CMD/learn/hf.sh" "$@" ;;
   test-cycle) exec "$ROOT/bin/test-cycle" "$@" ;;
+  inventory) exec bash "$CMD/stack/inventory.sh" "$@" ;;
   path)    echo "$ROOT"; exit 0 ;;
   install)
     target="${1:-}"
@@ -144,6 +150,10 @@ case "$cmd" in
     done
     grep -qsF '.learning-harness/env.sh' "$HOME/.zshrc" "$HOME/.bashrc" 2>/dev/null \
       || { warn "shell not wired (run: harness shell)"; }
+    # Inventory + SUCCESS.md checks (STUB markers, missing SUCCESS.md, drift
+    # against CONTINUOUS_SERVICES / routes.yaml / README.md).
+    PYTHONPATH="$HARNESS_PYLIB${PYTHONPATH:+:$PYTHONPATH}" \
+      python3 -m harness.doctor_checks || fail=1
     [ $fail -eq 0 ] && ok "doctor: ok"
     exit $fail
     ;;

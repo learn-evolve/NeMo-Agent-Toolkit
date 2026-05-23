@@ -21,7 +21,7 @@
   TOOL VOCABULARY (evaluator.py rewards real names, penalizes fictional ones)
   --------------------------------------------------------------------------
     arm_move_to_xyz, base_explore, sampling_controller, inspect_scene,
-    observe, reset, task_supervisor, goal_router, perception_bridge,
+    observe, reset, task_supervisor, brain_harness_bridge, perception_bridge,
     seg_localize_track_node
 
   CONSTRAINTS
@@ -69,7 +69,7 @@ shape, location, end state). Resolve any ambiguity the operator left implicit.
 - Step 1: call `observe` to capture current vision and proprioception state.
 - Step 2: use `inspect_scene` to verify target visibility and estimate whether
   the requested outcome is already satisfied.
-- Step 3: route the refined goal through `goal_router` and `task_supervisor`
+- Step 3: route the refined goal through `brain_harness_bridge` and `task_supervisor`
   so continuous planners can select `base_explore`, `sampling_controller`, or
   `arm_move_to_xyz` as needed.
 - Step 4: call `inspect_scene` again before reporting success.

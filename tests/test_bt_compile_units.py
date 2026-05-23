@@ -75,6 +75,21 @@ def test_bus_emit_and_wait_use_json_payloads() -> None:
     assert wait.update() == Status.SUCCESS
 
 
+def test_trial_bus_emit_injects_trial_id_for_later_leaves() -> None:
+    redis = RecordingRedis()
+    ctx = TickCtx(redis=redis)
+
+    assert BusEmit("start", ctx, "ctl.trial.start", {"exp_id": "bt"}).update() == Status.SUCCESS
+    start_payload = json.loads(redis.published[-1][1])
+    assert start_payload["trial_id"].startswith("trial-")
+    assert ctx.blackboard["_trial_id"] == start_payload["trial_id"]
+
+    assert BusEmit("stop", ctx, "ctl.trial.stop", {"outcome": "success"}).update() == Status.SUCCESS
+    stop_payload = json.loads(redis.published[-1][1])
+    assert stop_payload["trial_id"] == start_payload["trial_id"]
+    assert stop_payload["exp_id"] == "bt"
+
+
 def test_bus_wait_times_out_when_no_message_matches() -> None:
     ctx = TickCtx()
     wait = BusWait("wait", ctx, "ctl.done", timeout_ticks=1)

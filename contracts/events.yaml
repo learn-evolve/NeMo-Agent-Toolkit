@@ -44,6 +44,7 @@ events:
   trial.start:            { data: { trial_id: str, exp_id: str, skill: str } }
   trial.stop:             { data: { trial_id: str, outcome: str } }
   trial.attempt.start:    { data: { trial_id: str, attempt: int } }
+  trial.attempt.success:  { data: { trial_id: str, attempt: int, skill: str } }
   trial.attempt.end:      { data: { trial_id: str, attempt: int, outcome: str } }
   trial.adjusted:         { data: { trial_id: str, by: str, change: object } }
 

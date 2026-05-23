@@ -41,7 +41,7 @@ VALID_TOOLS = (
     "observe",
     "reset",
     "task_supervisor",
-    "goal_router",
+    "brain_harness_bridge",
     "perception_bridge",
     "seg_localize_track_node",
 )

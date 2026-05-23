@@ -5,7 +5,7 @@
 Behavior trees are JSON files under:
 
 ```text
-/home/jetson1/.learning-harness/learning-harness/
+/home/jetson1/.learning-harness/trees/
 ```
 
 They validate against:
@@ -29,7 +29,7 @@ The runtime dispatcher calls:
 ## Validation
 
 ```sh
-harness bt validate /home/jetson1/.learning-harness/learning-harness/root.json
+harness bt validate /home/jetson1/.learning-harness/trees/root.json
 uv run pytest tests/test_bt_assets.py
 ```
 

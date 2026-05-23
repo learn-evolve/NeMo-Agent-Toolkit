@@ -1,334 +1,338 @@
 # learning-harness
 
-Reproducible bootstrap for the robot learning stack and the local CLI tools it needs:
+The robot's brain stem. A small, opinionated bootstrap that wires up
+two CLIs (`codex`, `openclaw`), a Redis bus, a behavior-tree engine,
+and a 3-tier LLM-backed learner on top of `~/skills` and `~/agents`.
 
-- **codex** — `~/.codex` — Codex CLI and local skill/agent discovery
-- **openclaw** — `~/.openclaw` — Openclaw agent runtime (gateway, plugins, discord bridge)
+**This repo holds infrastructure, not policy.** Skills (the doers) live
+in `~/skills`. Agents (the thinkers) live in `~/agents`. This tree
+contains only the wiring that finds, links, schedules, and observes
+them.
 
-## Quick start (one-time setup)
+---
 
-```sh
-# 1. Install uv (one-time; pin Python interpreter and resolve deps).
-pip install --user uv
-
-# 2. Run the bootstrap.
-~/.learning-harness/setup.sh
-```
-
-Re-running is safe; every step is idempotent. The script will:
-
-1. **Detect** which tools are already installed and report versions.
-2. **Install** anything missing (skips tools that exist), then `uv sync`
-   to materialize the Python env from `pyproject.toml` + `uv.lock`
-   (skipped with a warning if `uv` is not on PATH).
-3. **Link** `~/skills` and `~/agents` into each tool's expected path.
-4. **Wire shell** by appending one `source` line to `~/.zshrc` / `~/.bashrc`.
-
-### Python env via uv
-
-The shared deps for everything under `~/skills/*` and `~/agents/*` are pinned
-in `pyproject.toml`, locked in `uv.lock`, and resolved against the Python
-version in `.python-version` (currently `3.10` to match the Jetson's
-`/usr/bin/python3.10`).
+## Quick start
 
 ```sh
-cd ~/.learning-harness
-uv sync                         # create .venv, install pinned deps
-uv sync --group dev             # also install pytest + ruff
-uv add <pkg>                    # add a new dep (updates pyproject + uv.lock)
-uv run python skill.py          # run a script inside the env
+pip install --user uv                  # one-time
+~/.learning-harness/setup.sh           # idempotent bootstrap
+
+# Daily
+harness up                             # safe stack: bus + listeners + agents (no motion)
+harness up --with-motion               # adds maurice_bringup + planners + bt-runner
+harness start                          # launch the root BT (trees/root.json)
+harness eval e2e smoke                 # sequenced bus-message + screenshot eval → VLM-readable report
+harness doctor                         # green = nothing is STUB and inventory has no drift
+harness down                           # stop everything
 ```
 
-`pylib/harness/` is intentionally NOT installed as a package — it lives on
-`PYTHONPATH` via `env.sh`, per the layout convention in this repo's
-`AGENTS.md`.
+---
 
-## Architecture — three tiers
-
-The harness drives the robot via three concurrent tiers on the Redis bus.
-Skills live in `~/skills/`, agents in `~/agents/`.
+## Three tiers in one breath
 
 ```
-LOW  — long-running skill daemons + one-shot BT leaves (~/skills/*)
-  daemons     : sysmon, low-ingest, voice_router, narrator,
-                goal_router, task_supervisor, base_explore,
-                vlm_depth_guide, look_around_inspector,
-                bt-author, bt-runner   ┐
-  + ROS:       maurice_bringup.launch  ├─ all in CONTINUOUS_SERVICES,
-                                       ┘  brought up by `harness up`
-  one-shots   : observe, reset, inspect_scene, arm_health,
-                systems_check, launch_arm_stack, arm_move_to_xyz,
-                online-planner, plan_synth, prompt_refine,
-                stuck_recovery, boot_announce, come_here, follow_me,
-                watch_human_demo, pick_block (legacy)
-  per-trial   : log-stream, episode-close, bag-recorder, low-executor
-  batch       : data-harvester, vlm-labeler
-
-MID  — long-running agent daemons (~/agents/{mid-corrector,mid-skill-tester})
-  also in CONTINUOUS_SERVICES; both run `serve` mode under harness up
-  mid-corrector  : Haiku 2 Hz PlanAmend proposer on obs.proprio / evt.log
-  mid-skill-tester: trial executor; walks plan JSONs, emits trial lifecycle
-
-HIGH — on-demand LLM agents, NOT in CONTINUOUS_SERVICES (~/agents/high-*)
-  spawned by low-ingest on triggers from contracts/routes.yaml
-  high-planner       : experiment start / 3× ctl.plan.rejected / manual replan
-  high-postmortem    : every ctl.trial.stop → summary + proposal + diff
-  high-skill-author  : evt.attempt.failure ×5 → BT subtree in proposed/
-                       OR new skill under ~/skills/<name>/
+LOW   skills daemons + one-shot BT leaves   (~/skills/*)
+MID   long-running corrector + tester       (~/agents/{mid-corrector,mid-skill-tester})
+HIGH  on-demand planner / postmortem /      (~/agents/high-*)
+      skill-author — spawned by low-ingest
+      from contracts/routes.yaml triggers
 ```
 
-The BT planner keeps blocking robot work out of the root tree. The canonical
-trial subtree (`subtrees/trial-loop.json`) delegates the real per-attempt work
-to `subtrees/per_attempt_v2.json` and communicates over Redis events.
+LOW does, MID watches and proposes corrections, HIGH reasons over
+whole-trial outcomes and authors new skills or BT subtrees. All three
+talk over the Redis bus. The full event taxonomy is in
+[`contracts/events.yaml`](contracts/events.yaml); the routing table is
+[`contracts/routes.yaml`](contracts/routes.yaml).
 
-## Run the autonomous loop end-to-end
+---
 
-### 1. Bring up the stack
+## File tree — every file, justified
 
-```sh
-# One command stands up everything in dependency order:
-harness up         # redis → obs_bridge → continuous-planner services → agents
-harness status     # per-component table
-
-# Granular control:
-harness up continuous          # just the planner tier
-harness up goal_router         # one continuous service
-harness up --no-continuous     # skip the planner tier
-harness down continuous        # stop the planner tier
-
-# Codex CLI shim (OpenAI/Anthropic-compatible HTTP front for `codex`):
-harness llm-shim status     # if "down", → `harness llm-shim up`
-
-# 3-tier orchestrator (low-ingest):
-harness learn start            # idempotent; reports `up pid=<N>` if already running
-
-# Watch every stream in one tmux:
-~/innate-os/scripts/launch_harness_tmux.sh
-```
-
-### 2. Run the root BT
-
-```sh
-harness start                  # default tree: learning-harness/root.json
-# or with a long horizon + per-tick trace:
-harness start --max-ticks 200000 --trace
-```
-
-The BT:
-1. `observe-once` — captures ground state.
-2. `parallel`: `low-ingest` daemon ‖ `trial-loop` ‖ `janitor` ‖ `harvest`.
-3. `trial-loop` (`subtrees/trial-loop.json`, `v3-event-driven`):
-   `bus_emit ctl.task.set` → `bus_emit ctl.trial.start/go` →
-   `bus_wait ctl.task.complete` (selector with `always_success` fallback so
-   timeouts close the trial cleanly) → `bus_emit ctl.trial.stop` →
-   `bus_emit evt.log episode-close-req`. **No blocking skill leaves.**
-4. The continuous services pick up `ctl.task.set` (via goal_router's
-   bridge to ROS `/task/prompt`) and drive perception, planning, and the
-   base concurrently.
-5. Each `evt.attempt.failure` fires `high-skill-author` (on-streak count=1,
-   see `contracts/routes.yaml`).
-6. Each `ctl.trial.stop` fires `episode-close` which writes
-   `runs/<trial>/` (episode.h5 + 8 JSONL sidecars) and pushes to
-   HuggingFace (set `~/.cache/huggingface/token`).
-
-### 3. Manually invoke the author (for testing the autonomy plumbing)
-
-```sh
-redis-cli publish ctl.agent.high-skill-author.invoke '{
-  "channel":"manual",
-  "payload":{"task":"<describe what you want it to compose>",
-             "trial_id":"<optional>"}}'
-```
-
-The author parses the live inventory of available primitives
-(`~/skills/*/SKILL.md`, `~/agents/*/AGENT.md`, `~/innate-os/skills/*.py`
-docstrings) plus the most recent trial dir + harness logs in
-`runs/_logs/`, then calls Codex via the local shim. Output is written
-under enforcement of these guard-rails (each violation emits
-`evt.log skill.authored.failed` and writes nothing):
-
-- New BT subtrees land in `learning-harness/proposed/<name>.json`
-  (NOT `subtrees/`). Promoting a proposed tree into `subtrees/` is a
-  human decision; nothing is auto-applied.
-- `<name>` must match `[a-z][a-z0-9_-]{2,47}`.
-- Canonical names (`root`, `smoke-root`, `observe-once`, `trial-loop`,
-  `janitor`, `harvest`, `per_attempt_v2`) cannot be overwritten.
-- BT JSONs are schema-validated against `contracts/bt.schema.json`
-  before write.
-- New skills must use a fresh `~/skills/<name>/`. Revisions go to
-  `~/skills/<name>/versions/v<NNN>/`, never clobbering the canonical
-  `skill.py` / `SKILL.md`.
-
-### 4. Validate end-to-end
-
-```sh
-# Both should print "validate-tree: OK":
-harness bt validate ~/.learning-harness/learning-harness/root.json
-harness bt validate ~/.learning-harness/learning-harness/subtrees/trial-loop.json
-
-# Smoke-test every skill + agent (docstrings, import, --help, narration import, optional redis-serve smoke):
-harness test-cycle
-harness doctor              # non-zero exit on install problems
-
-# Watch the bus while the loop runs:
-redis-cli psubscribe '*'
-
-# Or just see autonomy events:
-redis-cli psubscribe 'evt.attempt.*' 'skill.authored*' 'ctl.trial.*'
-```
-
-### 5. Stop everything
-
-```sh
-harness learn stop
-harness llm-shim down
-# Kill any spawned ros2 launch / harness-managed subprocesses:
-pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
-```
-
-## Current known gaps (TODO)
-
-- `high-postmortem` still uses the Anthropic SDK directly (not the shim), so
-  it produces no `summary.md`/`proposal.md` unless `ANTHROPIC_API_KEY` is set.
-  `high-skill-author` already routes through the shim; the same patch needs
-  to land in postmortem.
-- `arm_move_to_xyz` (autonomously authored harness wrapper) dispatches via
-  `/ik_delta` + `/mars/arm/goto_js_v2`; the actual call path needs validation
-  on the live arm. Joint motion has been intermittent during testing.
-- `mid-skill-tester` is still a stub (the `run <plan>` mode publishes
-  `ctl.trial.start` then immediately `ctl.trial.stop {outcome:"skipped",
-  reason:"phase_a_stub"}`). Phase B routes `act.cmd` from the inner attempt
-  loop.
-- Every skill has a `SUCCESS.md` (see `~/skills/SUCCESS_TEMPLATE.md`) but
-  many are first-draft stubs marked **STUB**; fill in the validators when
-  the skill is exercised end-to-end.
-
-## Layout
+> Generated 2026-05-23. `vendor/`, `.venv/`, `.git/` and runtime
+> outputs (`runs/_eval/<ts>/`) are omitted from per-file commentary.
+> Run `harness doctor` to confirm this tree still matches reality.
 
 ```
-.learning-harness/                       # pure infrastructure; no skill/agent code
-  AGENTS.md, README.md, INTERFACING.md, LOOP.md, RECOMMENDATIONS.md
-  setup.sh, env.sh, .env*
-  pyproject.toml, uv.lock, .python-version  # uv-managed python env for ~/skills + ~/agents
-
-  bin/                                   # CLIs
-    harness                              # main entry (thin dispatcher)
-    llm-shim, hf_push.py, test-cycle
-
-  shlib/                                 # sourced bash helpers
-    common.sh, shell.sh
-
-  cmd/                                   # subcommand dispatchers
-    install/{codex,openclaw}.sh
-    refs/{refs,mounts,link}.sh
-    stack/{up,redis,foxglove,detect,llm_shim}.sh
-    learn/                               # 3-tier surface → ~/skills + ~/agents
-      learn.sh, reset.sh, observe.sh, plan.sh, exp.sh, episode.sh,
-      bt.sh, hf.sh, oe.sh
-      skills.sh, aagents.sh              # git management of ~/skills, ~/agents
-
-  pylib/                                 # python package on PYTHONPATH
-    harness/{__init__.py, narration.py, validators.py}
-
-  contracts/                             # bus schemas + YAML (data only)
-    events.yaml, routes.yaml, channels.yaml,
-    bt.schema.json, log_entry.schema.json, …
-
-  oe-skills/                             # harness-authored OpenEvolve programs
-    plan/, stuck/
-
-  vendor/                                # vendored upstream clones (read-only)
-    openevolve/, act/, behavior-examples/, graspgen/, innate-docs/,
-    innate-uninavid/, robohacks-utils/, ros-websocket/
-
-  state/                                 # mutable runtime state
-    refs.conf, mounts.conf
-    secrets/                             # anthropic.key, hf_token, …
-    agents/                              # learn.pid, learn.log, …
-    logs/stack/                          # auto-created; stack-component logs
-
-  innate-os -> ~/innate-os               # symlink mount
-
-  runs/                                  # per-trial output dirs (log-stream only)
+.learning-harness/
+├── README.md                        ← this file: user-facing entry point
+├── AGENTS.md                        ← rules for agents working IN this repo (don't add skill/agent code here)
+├── LICENSE                          ← MIT
+├── setup.sh                         ← one-shot bootstrap (uv sync, refs link, shell wire) — idempotent
+├── env.sh                           ← sourced from ~/.zshrc/~/.bashrc; exports HARNESS_ROOT + PATH + PYTHONPATH
+├── pyproject.toml                   ← uv-managed Python deps; pinned across ~/skills + ~/agents
+├── uv.lock                          ← locked dep tree
+├── .python-version                  ← pins 3.10 to match Jetson's /usr/bin/python3.10
+├── .env / .env.example              ← runtime env (secrets, endpoints); .env is gitignored
+├── .gitignore, .editorconfig        ← repo hygiene
+│
+├── bin/                             ← user-facing CLIs (on PATH via env.sh)
+│   ├── harness                      ← main dispatcher; every `harness <subcmd>` routes through here
+│   ├── harness-eval                 ← Python driver for `harness eval e2e`; emits sequenced bus messages + screenshots + VLM report
+│   ├── llm-shim                     ← local model-backed OpenAI/Anthropic-compatible HTTP shim (no provider keys needed on-device)
+│   ├── codex-shim                   ← compatibility alias for llm-shim
+│   ├── test-cycle                   ← smoke-test every skill + agent (docstring markers, import, --help, optional redis-serve)
+│   └── hf_push.py                   ← push a finalized trial dir to HuggingFace; called by episode-close
+│
+├── cmd/                             ← bash subcommand dispatchers (thin shims; logic lives in skills/agents/pylib)
+│   ├── install/
+│   │   ├── codex.sh                 ← `harness install codex`
+│   │   └── openclaw.sh              ← `harness install openclaw`
+│   │
+│   ├── learn/                       ← 3-tier surface — operates on ~/skills + ~/agents
+│   │   ├── learn.sh                 ← `harness learn start|stop|status|replan` — owns low-ingest pid + log
+│   │   ├── bt.sh                    ← `harness bt validate|run|apply-patch|respond` — BT engine façade
+│   │   ├── episode.sh               ← `harness episode close <trial-dir>` — finalize + HF push
+│   │   ├── eval.sh                  ← `harness eval e2e|report|list` — VLM-readable end-to-end eval
+│   │   ├── evaluate.sh              ← `harness evaluate capture|finalize` — stage evaluator
+│   │   ├── exp.sh                   ← `harness exp plan|run|consolidate|eval` — experiment lifecycle
+│   │   ├── hf.sh                    ← `harness hf trial|skill|experiment|messages` — unified HF push
+│   │   ├── observe.sh               ← `harness observe` — one-shot obs_bridge state read
+│   │   ├── plan.sh                  ← `harness plan online|offline`
+│   │   ├── reset.sh                 ← `harness reset` — bot reset + state snapshot
+│   │   ├── oe.sh                    ← `harness oe list|run|stuck|path` — OpenEvolve runner
+│   │   ├── oe_gather_context.py     ← helper for oe.sh; gathers trial context for OE runs
+│   │   ├── skills.sh                ← `harness skills list|new|publish|pull|status` — git mgmt of ~/skills
+│   │   └── aagents.sh               ← `harness agents-share list|new|publish|pull|status` — git mgmt of ~/agents
+│   │
+│   ├── refs/
+│   │   ├── refs.sh                  ← `harness refs list|sync|add|path` — read-only VCS imports (shallow clones, depth=1)
+│   │   ├── mounts.sh                ← `harness mounts list|link|add|path` — local symlink mounts
+│   │   └── link.sh                  ← `harness link` — relink ~/skills + ~/agents into ~/.codex + ~/.openclaw
+│   │
+│   └── stack/
+│       ├── up.sh                    ← `harness up|down|status|restart|logs|agents` — main stack launcher; defines CONTINUOUS_SERVICES
+│       ├── redis.sh                 ← `harness redis up|down|status|ping|shell|logs|url`
+│       ├── foxglove.sh              ← `harness foxglove up|down|status|logs|url`
+│       ├── llm_shim.sh              ← `harness llm-shim up|down|status|ping|logs|url`
+│       ├── codex_shim.sh            ← compatibility alias for llm_shim.sh
+│       ├── codex_agent.sh           ← tmux session integration for the Codex CLI agent
+│       ├── detect.sh                ← `harness status detect` — install/version detection table
+│       └── inventory.sh             ← `harness inventory [--json]` — canonical skill/agent inventory from frontmatter
+│
+├── shlib/                           ← sourced bash helpers (NOT executables)
+│   ├── common.sh                    ← info/warn/err/ok print helpers + state-path resolution; sourced everywhere
+│   └── shell.sh                     ← `harness shell` — append env.sh source line to ~/.zshrc + ~/.bashrc
+│
+├── pylib/harness/                   ← Python package on PYTHONPATH (importable as `harness.*`)
+│   ├── __init__.py                  ← re-exports Narration + validators
+│   ├── narration.py                 ← bus-narrated logger; 48 callers across skills+agents (most-used module)
+│   ├── validators.py                ← runtime schema/contract validators (required_fields, matches_event_schema)
+│   ├── bt_compile.py                ← compile JSON BT → py_trees 2.x graph; used by ~/skills/bt-runner
+│   ├── bus_log.py                   ← Redis-bus structured logging helpers
+│   ├── inventory.py                 ← backend for `harness inventory`; parses SKILL.md/AGENT.md frontmatter
+│   ├── doctor_checks.py             ← backend for `harness doctor`; STUB-detection, missing-SUCCESS.md, inventory drift
+│   ├── lessons.py                   ← cross-trial memory ledger: append / recent / recurring_failure_mode (per skill)
+│   ├── stage_evaluator.py           ← backend for `harness evaluate`; per-stage trial scoring
+│   ├── trial_index.py               ← index of finalized trials consumed by HF push
+│   └── verify.py                    ← post-trial verification utilities
+│
+├── contracts/                       ← bus schemas + YAML (data only; no executable code)
+│   ├── bt.schema.json               ← canonical Behavior-Tree JSON schema (Draft 2020-12)
+│   ├── routes.yaml                  ← channel-glob → target routing table; consumed by low-ingest
+│   ├── channels.yaml                ← canonical bus channels with descriptions
+│   ├── events.yaml                  ← event taxonomy (evt.* names + payload shapes)
+│   ├── interrupt_levels.yaml        ← interrupt-level table (operator / safety / hardware)
+│   ├── policy.defaults.yaml         ← default policy values (timeouts, retry counts)
+│   ├── episode_message.schema.json  ← schema for episode-close output records
+│   ├── log_entry.schema.json        ← schema for runs/<trial>/log.jsonl entries
+│   ├── plan_request.schema.json     ← schema for planner input
+│   ├── plan_response.schema.json    ← schema for planner output
+│   ├── skill_version.schema.json    ← schema for ~/skills/<name>/versions/v<NNN>/manifest
+│   └── eval-scenarios/
+│       └── smoke.yaml               ← reference scenario consumed by `harness eval e2e smoke`
+│
+├── trees/                           ← behavior-tree definitions (JSON, schema-validated, py_trees-compiled)
+│   ├── root.json                    ← top-level orchestrator: boot → first-task → trial-loop ‖ janitor ‖ harvest
+│   ├── smoke-root.json              ← short tree for `harness start --smoke`
+│   ├── subtrees/
+│   │   ├── trial-loop.json          ← canonical per-trial subtree (event-driven; non-blocking)
+│   │   ├── per_attempt_v2.json      ← inner attempt loop delegated by trial-loop
+│   │   ├── observe-once.json        ← ground-state capture (single observe call)
+│   │   ├── janitor.json             ← parallel housekeeping (rotates logs, prunes old runs)
+│   │   └── harvest.json             ← parallel batch dispatch for finalized trials
+│   └── proposed/
+│       └── README.md                ← inbox for high-skill-author + bt-author authored subtrees; human-promoted to subtrees/
+│
+├── oe/                              ← OpenEvolve programs the harness runs via `harness oe`
+│   ├── plan/                        ← plan synthesizer evolution program
+│   ├── stuck/                       ← stuck-recovery evolution program
+│   ├── task_plan_synth/             ← OE substrate for the plan_synth skill
+│   └── task_prompt_refine/          ← OE substrate for the prompt_refine skill
+│                                       (each dir: config.yaml, evaluator.py, initial_program.md, README.md)
+│
+├── docs/                            ← Markdown documentation (no code deps)
+│   ├── README.md                    ← docs index
+│   ├── architecture.md              ← system architecture deep-dive
+│   ├── bt-authoring.md              ← how to author BTs (schema + examples)
+│   ├── data-pipeline.md             ← trial → episode-close → HF flow
+│   ├── getting-started.md           ← first-time-user walkthrough
+│   ├── system-design-mermaid.md     ← Mermaid diagrams of the 3-tier flow
+│   ├── troubleshooting.md           ← common failure modes + fixes
+│   ├── INTERFACING.md               ← bus contracts + schema reference for skill authors
+│   ├── LOOP.md                      ← the autonomous-learning loop, end-to-end
+│   └── RECOMMENDATIONS.md           ← design recommendations / known trade-offs
+│
+├── tests/                           ← pytest suite
+│   ├── test_bt_assets.py            ← root + subtree JSONs parse and schema-validate
+│   ├── test_bt_compile_units.py     ← bt_compile unit tests
+│   ├── test_bus_log.py              ← bus_log helpers
+│   ├── test_inventory_helpers.py    ← inventory.py helpers
+│   ├── test_narration.py            ← narration emit
+│   ├── test_robot_integration_wiring.py  ← robot-side wiring smoke
+│   ├── test_runtime_wiring.py       ← runtime + dispatcher wiring
+│   ├── test_stage_evaluator.py      ← stage_evaluator
+│   ├── test_trial_index.py          ← trial_index
+│   ├── test_validators.py           ← validators module
+│   └── test_verify.py               ← verify module
+│
+├── datasets/                        ← dataset staging (HF push origin)
+│   ├── README.md                    ← describes the layout
+│   └── state/harvester.state.json   ← data-harvester idempotency state
+│
+├── state/                           ← runtime state (gitignored content; .gitkeep+conf tracked)
+│   ├── refs.conf                    ← VCS refs registry consumed by `harness refs`
+│   ├── mounts.conf                  ← local mount registry consumed by `harness mounts`
+│   ├── stack.json                   ← per-component up/down state written by `harness up|down`
+│   ├── secrets/                     ← anthropic.key, hf_token, ... (.gitkeep-only in git)
+│   ├── agents/                      ← learn.pid, learn.log, ...
+│   ├── logs/stack/                  ← per-component log files
+│   └── messages/                    ← small inbox for inter-skill messages
+│
+├── runs/                            ← per-trial output dirs (gitignored; owned by log-stream)
+│   └── _eval/<ts>/                  ← `harness eval e2e` output (scenario, transcript, report.md, frames/)
+│
+├── vendor/                          ← read-only shallow clones (depth=1 blob:none) of upstream refs
+│                                       innate-docs, graspgen, act, behavior-examples, innate-uninavid,
+│                                       ros-websocket, mars-firmware, robohacks-utils
+│                                       (registered in state/refs.conf; force-synced by `harness refs sync`)
+│
+└── .venv/                           ← uv-managed virtualenv (~283 MB; gitignored)
 ```
 
-Skills and agents live OUTSIDE this directory:
+Skills and agents live OUTSIDE this tree:
 
 ```
-~/skills/<name>/   git repo (own bot's color: marswhite-skills or marsblack-skills)
-~/agents/<name>/   git repo (own bot's color)
+~/skills/<name>/   SKILL.md + skill.py + SUCCESS.md + success/ + failure/ + versions/v<NNN>/
+~/agents/<name>/   AGENT.md + agent.py + prompts/ + tools/ + success/ + failure/
 ~/skills.peer/     read-only clone of peer bot's skills
 ~/agents.peer/     read-only clone of peer bot's agents
 ```
 
 Bot identity comes from `HARNESS_BOT_COLOR` (default `marswhite`).
 
-## Reference repos (VCS imports)
+---
 
-`harness refs` manages read-only checkouts that agents can consult. They live next to the harness and are force-synced to the tip of their branch by `harness refs sync` (which `setup.sh` calls on every run). Local edits in these dirs will be discarded — treat them as read-only.
+## Run the autonomous loop end-to-end
 
-Registered in `state/refs.conf`:
-
-| name        | url                                               | branch | path                                       |
-| ----------- | ------------------------------------------------- | ------ | ------------------------------------------ |
-| innate-docs | https://github.com/innate-inc/innate-docs.git     | main   | `~/.learning-harness/vendor/innate-docs`   |
-
-(other refs follow the same `vendor/<name>` pattern — see `state/refs.conf`)
-
-Commands:
+### 1. Bring up the stack
 
 ```sh
-harness refs list                                # show configured refs + current rev
-harness refs sync [name...]                      # fetch + reset --hard origin/<branch>
-harness refs add <name> <url> [branch]           # register another repo
-harness refs path innate-docs                    # print absolute path (handy in agent prompts)
+# Safe default: Redis, listeners, loggers, agents (no motion):
+harness up
+
+# Full robot loop:
+harness up --with-motion
+harness status                        # per-component table
+
+# Granular:
+harness up brain_harness_bridge       # one component
+harness up --no-continuous            # skip the planner tier
+harness down continuous               # stop the planner tier
+
+harness llm-shim status               # if "down" → `harness llm-shim up`
+harness learn start                   # 3-tier orchestrator (idempotent)
 ```
 
-## Local mounts
-
-`harness mounts` is the symlink-only counterpart to `refs` — for working trees that live elsewhere on disk and that the harness must NEVER write to. Currently:
-
-| name      | source            | mount path                            |
-| --------- | ----------------- | ------------------------------------- |
-| innate-os | `~/innate-os`     | `~/.learning-harness/innate-os`       |
+### 2. Run the root BT
 
 ```sh
-harness mounts list                              # status
-harness mounts link                              # (re)create symlinks
-harness mounts add <name> <abs-source> [path]    # register another
-harness mounts path innate-os                    # print absolute mount path
+harness start                         # default: trees/root.json
+harness start --max-ticks 200000 --trace
+harness start --smoke                 # trees/smoke-root.json
 ```
 
-## Cron / auto-sync
+The BT does:
 
-To keep refs fresh automatically, add a cron entry or systemd timer (not installed by default):
+1. `observe-once` — ground state.
+2. `parallel`: `low-ingest` ‖ `trial-loop` ‖ `janitor` ‖ `harvest`.
+3. `trial-loop` (event-driven, non-blocking): `ctl.task.set` →
+   `ctl.trial.start/go` → `ctl.task.complete` → `ctl.trial.stop`.
+4. Continuous services pick up `ctl.task.set` via `brain_harness_bridge`
+   and drive perception, planning, and the base concurrently.
+5. Each `evt.attempt.failure` × 5 fires `high-skill-author`
+   (see [`contracts/routes.yaml`](contracts/routes.yaml)).
+6. Each `ctl.trial.stop` fires `high-postmortem` → writes per-skill
+   `lessons.jsonl` so the next trial isn't cold.
+
+### 3. End-to-end eval (VLM-reviewable)
+
+```sh
+harness eval e2e smoke                # uses contracts/eval-scenarios/smoke.yaml
+harness eval list
+harness eval report <ts>              # re-renders report.md for a past run
+```
+
+Output dir: `runs/_eval/<ts>/` with `transcript.jsonl`, `frames/*.jpg`
+(pre + post each step, cam_1 + cam_2), and `report.md` / `report.html`
+formatted as a VLM prompt — each step has Sent / Observed / Frames /
+"Verdict (pending VLM review)" blocks.
+
+### 4. Validate
+
+```sh
+harness doctor              # 0 STUB SUCCESS.md, 0 missing, 0 inventory drift
+harness inventory           # canonical skill+agent list from frontmatter
+harness test-cycle          # smoke-test every skill + agent
+harness bt validate trees/root.json
+harness bt validate trees/subtrees/trial-loop.json
+
+redis-cli psubscribe '*'    # watch the bus
+redis-cli psubscribe 'evt.attempt.*' 'skill.authored*' 'ctl.trial.*'
+```
+
+### 5. Stop
+
+```sh
+harness learn stop
+harness llm-shim down
+harness down continuous
+harness down
+```
+
+---
+
+## Reference repos + mounts
+
+```sh
+harness refs   list | sync | add <name> <url> [branch] | path <name>
+harness mounts list | link | add <name> <abs-source> [path] | path <name>
+```
+
+Refs are **shallow clones** (`--depth=1 --filter=blob:none --single-branch`)
+so disk stays small. Local edits in `vendor/<ref>/` will be **discarded**
+on the next `harness refs sync` — treat them as read-only.
+
+Optional cron to auto-sync:
 
 ```cron
 0 * * * *  /home/$USER/.learning-harness/bin/harness refs sync >/dev/null 2>&1
 ```
 
-## Common commands
-
-```sh
-harness status              # what's installed, versions, link state
-harness setup               # full bootstrap (idempotent)
-harness install <tool>      # install one tool: codex | openclaw
-harness link [--dry-run]    # (re)link shared assets
-harness shell               # add source line to ~/.zshrc and ~/.bashrc
-harness doctor              # sanity checks; non-zero exit on problems
-```
+---
 
 ## Overriding installers
 
-Each installer respects env vars so you can point at a private mirror or pinned version:
+| Tool     | Env var                         | Default                         |
+| -------- | ------------------------------- | ------------------------------- |
+| codex    | `HARNESS_CODEX_INSTALL_CMD`     | `npm install -g @openai/codex`  |
+| openclaw | `HARNESS_OPENCLAW_INSTALL_CMD`  | `npm install -g openclaw`       |
 
-| Tool     | Env var                          | Default                                                |
-| -------- | -------------------------------- | ------------------------------------------------------ |
-| codex    | `HARNESS_CODEX_INSTALL_CMD`      | `npm install -g @openai/codex`                         |
-| openclaw | `HARNESS_OPENCLAW_INSTALL_CMD`   | `npm install -g openclaw`                              |
+Also set `HARNESS_NPM_PREFIX` to install into a vendored prefix
+(e.g. `~/.openclaw/tools/node-v22.22.0`).
 
-You can also set `HARNESS_NPM_PREFIX` to install into a vendored prefix (e.g. `~/.openclaw/tools/node-v22.22.0`).
+---
 
 ## Portability
 
-No hard-coded `/home/jetson1` paths — everything uses `$HOME`. The Jetson is just the first machine this runs on.
+No hard-coded `/home/jetson1` paths — everything uses `$HOME`. The
+Jetson is the first machine this runs on, not the only one.

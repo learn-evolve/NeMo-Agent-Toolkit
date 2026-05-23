@@ -13,7 +13,7 @@ Layout (see `README.md` for details):
 | `cmd/`      | subcommand dispatchers (`install/`, `learn/`, `refs/`, `stack/`) |
 | `pylib/`    | python package on PYTHONPATH — `harness.{narration,validators,…}` |
 | `contracts/`| bus schemas + YAML (events, routes, channels, *.schema.json) |
-| `oe-skills/`| harness-authored OpenEvolve programs (`plan/`, `stuck/`)     |
+| `oe/`| harness-authored OpenEvolve programs (`plan/`, `stuck/`)     |
 | `vendor/`   | vendored upstream clones (openevolve, act, graspgen, …)      |
 | `state/`    | mutable runtime state (logs, snapshots, secrets, pids)       |
 | `runs/`     | per-trial output dirs (owned by `log-stream` skill)          |

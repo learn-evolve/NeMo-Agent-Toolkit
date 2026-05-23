@@ -4,7 +4,7 @@ oe_gather_context.py — pull recent failure context for `harness oe stuck`.
 
 Scans the top-level runs/ tree and the install state/ tree, picks the most
 recent failing trials, and dumps a compact bundle into the destination dir
-(typically oe-skills/stuck/context/). The stuck project's initial_program.md
+(typically oe/stuck/context/). The stuck project's initial_program.md
 then points Codex at this dir; Codex has Read/Bash/WebSearch tools so it
 can drill in further during each iteration.
 

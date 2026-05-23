@@ -1,0 +1,23 @@
+name: smoke
+description: "Boot -> first verbal task -> confirm trial loop publishes the expected lifecycle channels"
+steps:
+  - send:
+      channel: ctl.voice.task
+      payload: { task: "pick up the red cup" }
+    wait_for:
+      any_of: [ctl.task.set, ctl.trial.start]
+      timeout_s: 5
+    capture_frames: true
+  - send:
+      channel: ctl.trial.stop
+      payload: { trial_id: "$LAST_TRIAL_ID", outcome: "skipped", reason: "eval-smoke" }
+    wait_for:
+      any_of: [evt.log]
+      match_payload: { event: "episode-close-req" }
+      timeout_s: 5
+    capture_frames: true
+expected_channels:
+  - ctl.task.set
+  - ctl.trial.start
+  - ctl.trial.stop
+  - evt.log

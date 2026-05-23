@@ -55,7 +55,7 @@ prompt:
 
     TOOL VOCABULARY — use ONLY these names in the "## Tool plan" section:
       arm_move_to_xyz, base_explore, sampling_controller, inspect_scene,
-      observe, reset, task_supervisor, goal_router, perception_bridge,
+      observe, reset, task_supervisor, brain_harness_bridge, perception_bridge,
       seg_localize_track_node
 
     HARD CONSTRAINTS:

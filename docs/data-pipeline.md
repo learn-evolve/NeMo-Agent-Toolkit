@@ -72,6 +72,26 @@ families:
 Rosbag is replay/debug data. It is useful for Foxglove, sensor inspection, and
 offline reproduction, but it is not the only training artifact.
 
+The default bag topic set now includes harness JSON trace topics:
+
+- `/harness/evt_log`
+- `/harness/llm_trace`
+- `/harness/annotations`
+- `/harness/arm_candidates`
+- `/harness/arm_selected_candidate`
+
+These are `std_msgs/String` JSON messages republished by `log-stream` when ROS
+Python is available. They align robot motion with visible LLM/VLM prompts,
+model outputs, tool calls, explicit reasoning summaries, and annotations inside
+the rosbag timeline. Hidden provider chain-of-thought is not exposed by the
+model/API and cannot be recorded; keep explicit summaries in `evt.annotate` or
+`evt.log llm.*` when they need to be auditable.
+
+The arm candidate topics are `std_msgs/String` JSON envelopes from the planner
+and mux. They record candidate source, mode, score, cost breakdown, safety
+validity, reject reason, selected command, and optional horizon preview so a
+rosbag replay can explain why one arm command won over another.
+
 ## Validation and Push
 
 The expected durable path is:

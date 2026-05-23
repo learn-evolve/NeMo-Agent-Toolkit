@@ -34,7 +34,7 @@ ALL_AGENTS=("${INNATE_AGENTS[@]}" "${OPTIONAL_AGENTS[@]}")
 # Continuous services — `harness up` brings EVERYTHING in this list up in order.
 #
 # Three tiers (per AGENTS.md: LOW skills / MID corrector+tester / HIGH on-demand):
-#   LOW  : long-running skills under ~/skills/ that subscribe to the bus + ROS
+#   LOW  : long-running skills under ~/skills/ plus brain ROS bridge services
 #   MID  : long-running ~/agents/ that propose corrections + walk plans
 #   HIGH : NOT in this list — `high-planner`, `high-postmortem`, and
 #          `high-skill-author` are spawned on demand by low-ingest from
@@ -68,35 +68,39 @@ CONTINUOUS_SERVICES=(
 
   # Safe ROS sensor bringup: stereo camera + perception only. No arm driver,
   # no planner, no task_filter /arm_goal bridge, no cloud task stack.
-  "maurice_sensors:ros2 launch maurice_bringup maurice_bringup.launch.py with_arm:=false with_planner:=false with_task_filter:=false with_arm_camera:=false with_multi_yolo:=false with_cloud:=false"
+  "maurice_sensors:ros2 launch maurice_bringup maurice_bringup.launch.py with_arm:=false with_planner:=false with_task_filter:=false with_arm_camera:=false with_multi_yolo:=false with_cloud:=false with_behavior_server:=false"
 
   # ─── LOW tier: innate suite (ROS) ────────────────────────────────────
   # One launch covers everything ROS-side the harness needs:
   #   robot_state_publisher, bringup_core, lidar, main_camera, stereo_depth,
   #   arm_core, seg_localize_track, task_filter_node, arm_controller,
   #   arm_command_mux,
-  #   obs_bridge, and (with_cloud:=true, default) the cloud bridges:
-  #   perception_bridge, innate_logger, innate_uninavid, innate_training_node,
-  #   brain_client. See maurice_bringup.launch.py for the launch-arg knobs.
+  #   obs_bridge, and local manipulation_server (/behavior/execute). Cloud
+  #   bridges stay off in the harness default path; launch maurice_bringup
+  #   directly with with_cloud:=true when remote bridge nodes are wanted.
   # Override at boot by passing launch args, e.g.
   #   ros2 launch maurice_bringup maurice_bringup.launch.py \
   #     task_prompt:='find a red cup' with_yolo:=true with_cloud:=false
-  "maurice_bringup:ros2 launch maurice_bringup maurice_bringup.launch.py"
+  "maurice_bringup:ros2 launch maurice_bringup maurice_bringup.launch.py with_behavior_server:=true with_cloud:=false"
+
+  # ─── LOW tier: harness/robot boundary ────────────────────────────────
+  # brain_harness_bridge is the only supported harness -> ROS control
+  # facade. It projects Redis ctl.task.set / ctl.goal.override into
+  # /task/prompt, /crate_pose, /arm_goal, and /arm_goal_override_active.
+  "brain_harness_bridge:ros2 run brain_harness_bridge harness_bridge_node.py"
 
   # ─── LOW tier: harness continuous planner ────────────────────────────
-  # PYTHON skills (not ROS nodes). Subscribe to the Redis bus and publish
-  # ctl.goal.override / ctl.task.* etc — they never spawn or own the
-  # long-running ROS infrastructure above.
-  "goal_router:python3 $HOME/skills/goal_router/skill.py"
+  # PYTHON skills subscribe to the Redis bus and publish ctl.goal.override /
+  # ctl.task.* events. They do not reach into ROS packages directly.
   "task_supervisor:python3 $HOME/skills/task_supervisor/skill.py"
   "base_explore:python3 $HOME/skills/base_explore/skill.py"
   "vlm_depth_guide:python3 $HOME/skills/vlm_depth_guide/skill.py"
   # preset_executor: turns `ctl.arm.focus_preset` (a named joint-space
   # preset + TTL) into a stream of Cartesian goals on
   # `/arm_goal`. Backend-agnostic — drives both
-  # arm_controller and cumotion_planner through the preset's keypoints
+  # arm_controller and sampling_controller through the preset's keypoints
   # via FK. Needed for the `arm_goto_preset` BT skill to function on the
-  # cumotion backend (arm_controller also gets the focus_preset bias
+  # sampling backend (arm_controller also gets the focus_preset bias
   # directly, but this daemon is required to translate keypoints to
   # cartesian goals).
   "preset_executor:python3 $HOME/skills/preset_executor/skill.py serve"
@@ -126,14 +130,13 @@ CONTINUOUS_SERVICES=(
   "bt_refine_bridge:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt_refine_bridge/skill.py serve"
 
   # ─── MID tier: corrector + tester (both `serve` mode) ────────────────
-  # mid-corrector (Haiku): rolling 2 Hz proposer on obs.proprio +
+  # mid-corrector: rolling local-shim proposer on obs.proprio +
   # ctl.trial.result + evt.log — publishes ctl.plan.amend when warranted.
   # `serve` subscribes to the relevant channels; forced-tool-use for
   # structured output (propose_amend or skip_tick). Never blocks LOW.
   "mid-corrector:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-corrector/agent.py serve"
-  # mid-skill-tester (stub today): trial executor. `serve` subscribes to
-  # ctl.agent.mid-skill-tester.invoke (fired by low-ingest on
-  # ctl.trial.result) and aggregates per-skill outcomes.
+  # mid-skill-tester: trial result observer in continuous mode. Its `run`
+  # mode executes PlanResponse skill_chain steps through local ~/skills.
   "mid-skill-tester:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-skill-tester/agent.py serve"
 
   # ─── LOW tier: BT engine + author responder ──────────────────────────
@@ -143,7 +146,7 @@ CONTINUOUS_SERVICES=(
   # wires the LLM shim for low-cost edits or structural rewrites.
   "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
   # bt-runner — top-level orchestrator. Loads root.json and ticks it forever.
-  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/trees/root.json --max-ticks 5000000 --tick-hz 10 --trace"
 )
 
 # Services in this set can cause robot motion directly, launch controllers, or
@@ -152,7 +155,7 @@ CONTINUOUS_SERVICES=(
 MOTION_CONTINUOUS_SERVICES=(
   sysmon
   maurice_bringup
-  goal_router
+  brain_harness_bridge
   task_supervisor
   base_explore
   preset_executor
@@ -742,7 +745,8 @@ harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-contin
 
   Options:
     --with-motion   also start motion-capable continuous services
-                    (maurice_bringup, routers, planners, BT runner)
+                    (maurice_bringup, brain_harness_bridge, task stack,
+                    planners, BT runner)
     --no-ros        skip foxglove AND ros-based continuous services
     --no-foxglove   skip foxglove_bridge remote visualization
     --no-agents     skip innate-os agents (harness_agent, role_agent)
@@ -751,7 +755,7 @@ harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-contin
                       redis | obs_bridge | foxglove | codex-agent | log-monitor | continuous | agents | <name>
                     where <name> is an agent name OR a continuous service
                     (sysmon, low-ingest, voice_router, maurice_bringup,
-                    goal_router, task_supervisor, base_explore,
+                    brain_harness_bridge, task_supervisor, base_explore,
                     vlm_depth_guide, narrator, bt-author, bt-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
@@ -871,11 +875,17 @@ cmd_up() {
     fi
   fi
   if [ "$no_continuous" = 0 ]; then
-    if [ "$HARNESS_UP_WITH_MOTION" = "1" ]; then
+    # High-tier reasoning agents (postmortem / planner / skill-author) are
+    # spawn-eligible whenever continuous services are up — motion is a
+    # SEPARATE axis. Use --no-agents to disable spawning entirely.
+    if [ "$no_agents" = 0 ]; then
       export HARNESS_INGEST_ENABLE_SUBPROCESS=1
-      info "continuous: starting safe + motion services (--with-motion)"
     else
       export HARNESS_INGEST_ENABLE_SUBPROCESS=0
+    fi
+    if [ "$HARNESS_UP_WITH_MOTION" = "1" ]; then
+      info "continuous: starting safe + motion services (--with-motion)"
+    else
       info "continuous: starting listen/log services only (use --with-motion for robot task stack)"
     fi
     _continuous_up || warn "one or more continuous services failed — continuing"

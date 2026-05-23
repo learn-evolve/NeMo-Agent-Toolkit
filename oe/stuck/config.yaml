@@ -44,7 +44,7 @@ prompt:
 
     Mandatory workflow each iteration:
 
-      1. Use ~/.learning-harness/oe-skills/stuck/context/manifest.json
+      1. Use ~/.learning-harness/oe/stuck/context/manifest.json
          to learn what the gatherer collected.
       2. Use recent_failures.md and already_tried.md in the same dir.
       3. Use 1–2 of the per-trial sidecars under context/trials/<id>/

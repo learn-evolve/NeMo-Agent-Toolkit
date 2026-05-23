@@ -4,7 +4,7 @@
 #
 # Subcommands:
 #
-#   list                       list known projects under oe-skills/
+#   list                       list known projects under oe/
 #   run  <project> [--iterations N] [--no-shim] [forwarded args...]
 #                              run a project end-to-end:
 #                                 1. ensure the LLM shim is up (unless --no-shim)
@@ -15,13 +15,13 @@
 #                              "we're stuck on a bug" workflow:
 #                                 1. gather recent failure context (trial.json,
 #                                    proposal.diff, evt.log tail, narration)
-#                                    into oe-skills/stuck/context/
+#                                    into oe/stuck/context/
 #                                 2. run the `stuck` project for N cycles
 #                                    (default 10) to produce a debug plan
 #   path <project>             print the absolute project dir
 #   help                       this message
 #
-# Projects live under oe-skills/<name>/ and must contain:
+# Projects live under oe/<name>/ and must contain:
 #   initial_program.{py,md}    seed program OE evolves
 #   evaluator.py               module with evaluate(program_path) -> dict|EvaluationResult
 #   config.yaml                openevolve config (LLM section should point at the shim)

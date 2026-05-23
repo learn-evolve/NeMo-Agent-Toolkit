@@ -13,7 +13,7 @@ step "1/6  detect"
 bash "$ROOT/cmd/stack/detect.sh" || true
 
 step "2/6  install missing"
-for tool in claude openclaw; do
+for tool in codex openclaw; do
   bash "$ROOT/cmd/install/$tool.sh" || warn "install-$tool exited non-zero (continuing)"
 done
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "contracts/episode_message.schema.json",
   "title": "EpisodeMessage",
-  "description": "Universal envelope for every LLM-generated message in the harness (Claude planner output, mid-corrector amends, skill-author drafts, episode wrap-ups). Mirrors LogEntry but adds a `payload` slot for structured tool output and a `kind` field so the wrap-up agent can filter by message type. Written to ~/.learning-harness/state/messages/<exp_id>/<trace_id>.jsonl by the message-mirror handler.",
+  "description": "Universal envelope for every LLM-generated message in the harness (planner output, mid-corrector amends, skill-author drafts, episode wrap-ups). Mirrors LogEntry but adds a `payload` slot for structured tool output and a `kind` field so the wrap-up agent can filter by message type. Written to ~/.learning-harness/state/messages/<exp_id>/<trace_id>.jsonl by the message-mirror handler.",
   "type": "object",
   "required": ["ts", "tier", "agent", "kind", "exp_id", "payload"],
   "properties": {
@@ -53,7 +53,7 @@
     },
     "model": {
       "type": ["string", "null"],
-      "description": "LLM model identifier — e.g. claude-opus-4-7, llama3.1:8b-instruct-q4_K_M."
+      "description": "LLM model identifier — e.g. gpt-5.4-mini, llama3.1:8b-instruct-q4_K_M."
     },
     "tokens": {
       "type": ["object", "null"],

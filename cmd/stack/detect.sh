@@ -4,16 +4,16 @@ set -euo pipefail
 # shellcheck source=../../shlib/common.sh
 . "$(dirname "$0")/../../shlib/common.sh"
 
-probe_claude() {
+probe_codex() {
   local bin ver=""
-  if have claude; then bin=$(command -v claude); else bin=""; fi
+  if have codex; then bin=$(command -v codex); else bin=""; fi
   [ -n "$bin" ] && ver=$("$bin" --version 2>/dev/null | head -n1 || true)
   if [ -n "$bin" ]; then
-    printf 'claude    %sinstalled%s  %s  %s\n' "$C_GREEN" "$C_RESET" "${ver:-?}" "$bin"
-  elif [ -d "$CLAUDE_HOME" ]; then
-    printf 'claude    %shome-only%s  (no `claude` on PATH)  %s\n' "$C_YELLOW" "$C_RESET" "$CLAUDE_HOME"
+    printf 'codex     %sinstalled%s  %s  %s\n' "$C_GREEN" "$C_RESET" "${ver:-?}" "$bin"
+  elif [ -d "$CODEX_HOME" ]; then
+    printf 'codex     %shome-only%s  (no `codex` on PATH)  %s\n' "$C_YELLOW" "$C_RESET" "$CODEX_HOME"
   else
-    printf 'claude    %smissing%s\n' "$C_RED" "$C_RESET"
+    printf 'codex     %smissing%s\n' "$C_RED" "$C_RESET"
   fi
 }
 
@@ -45,7 +45,8 @@ probe_shell_wired() {
 probe_links() {
   local pair t s d state
   for pair in \
-      "skills:$CLAUDE_HOME/skills" \
+      "skills:$CODEX_HOME/skills" \
+      "agents:$CODEX_HOME/agents" \
       "skills:$OPENCLAW_HOME/plugin-skills/shared" \
       "agents:$OPENCLAW_HOME/agents/shared"; do
     s="${pair%%:*}"; d="${pair#*:}"
@@ -73,7 +74,7 @@ probe_refs() {
 
 main() {
   printf '%sTool status%s\n' "$C_BOLD" "$C_RESET"
-  probe_claude
+  probe_codex
   probe_openclaw
   echo
   printf '%sShell integration%s\n' "$C_BOLD" "$C_RESET"

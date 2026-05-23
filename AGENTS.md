@@ -1,4 +1,4 @@
-# CLAUDE.md — learning-harness
+# AGENTS.md — learning-harness
 
 This directory is **pure infrastructure**. It contains bootstrap scripts, env
 plumbing, bus contracts, vendored upstream code, and per-trial run dirs. It
@@ -8,7 +8,7 @@ Layout (see `README.md` for details):
 
 | Path        | Purpose                                                      |
 | ----------- | ------------------------------------------------------------ |
-| `bin/`      | CLIs (`harness`, `claude-shim`, `hf_push.py`, `test-cycle`)  |
+| `bin/`      | CLIs (`harness`, `llm-shim`, `hf_push.py`, `test-cycle`)  |
 | `shlib/`    | sourced bash helpers (`common.sh`, `shell.sh`)               |
 | `cmd/`      | subcommand dispatchers (`install/`, `learn/`, `refs/`, `stack/`) |
 | `pylib/`    | python package on PYTHONPATH — `harness.{narration,validators,…}` |
@@ -28,8 +28,8 @@ Skills and agents live OUTSIDE this tree:
 The harness exposes them to the installed CLIs by symlink:
 
 ```
-~/.claude/skills        -> ~/skills          # via lib/refs/link.sh
-~/.claude/agents        -> ~/agents          # via lib/refs/link.sh
+~/.codex/skills         -> ~/skills          # via cmd/refs/link.sh
+~/.codex/agents         -> ~/agents          # via cmd/refs/link.sh
 ~/.openclaw/plugin-skills/shared -> ~/skills
 ~/.openclaw/agents/shared        -> ~/agents
 ```

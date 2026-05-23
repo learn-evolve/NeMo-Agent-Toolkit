@@ -18,15 +18,14 @@ This:
    already been tried) into `context/already_tried.md`, and writes
    `context/manifest.json`.
 
-2. Brings the Claude shim up (`harness claude-shim up`).
+2. Brings the LLM shim up (`harness llm-shim up`).
 
 3. Runs OpenEvolve for N cycles (default 10) against
-   `initial_program.md`. Each cycle, Claude:
-     - Reads the context bundle (Read tool)
-     - Optionally WebSearches the exact error string and WebFetches
-       relevant GitHub issues / ROS Answers threads
-     - Rewrites the document to replace `_TBD_` with specifics
-     - Avoids re-suggesting anything from `already_tried.md`
+   `initial_program.md`. Each cycle, the model:
+     - Uses the pre-gathered context bundle as its primary input.
+     - May inspect local files if the Codex CLI does so from the prompt.
+     - Rewrites the document to replace `_TBD_` with specifics.
+     - Avoids re-suggesting anything from `already_tried.md`.
 
 4. Writes the best document to
    `~/.learning-harness/runs/oe/stuck/<timestamp>/best/best_program.md`.

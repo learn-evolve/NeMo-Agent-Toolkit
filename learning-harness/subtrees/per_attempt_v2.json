@@ -11,6 +11,11 @@
                    "event": "attempt.start", "level": "info",
                    "data": {"phase": "explore_and_refine", "tree": "subtree/per_attempt/v2"}}},
 
+      {"type": "skill", "name": "evaluate-planning-start",
+       "skill": "harness",
+       "args": ["evaluate", "capture", "--stage", "planning", "--step", "attempt_start"],
+       "timeout_s": 10.0},
+
       {"type": "parallel",
        "name": "explore-while-refine",
        "policy": "success_on_all",
@@ -40,6 +45,11 @@
                 "--timeout", "120"],
        "timeout_s": 150.0},
 
+      {"type": "skill", "name": "evaluate-pre-task",
+       "skill": "harness",
+       "args": ["evaluate", "capture", "--stage", "pre_task", "--step", "after_plan_synth"],
+       "timeout_s": 10.0},
+
       {"type": "bus_emit", "name": "ctl.base_explore.set.off-pre-exec",
        "channel": "ctl.base_explore.set",
        "payload": {"mode": "off", "source": "per_attempt_v2",
@@ -59,6 +69,16 @@
        "skill": "inspect_scene",
        "args": ["--mode", "verify", "--timeout", "5.0"],
        "timeout_s": 20.0},
+
+      {"type": "skill", "name": "evaluate-post-task",
+       "skill": "harness",
+       "args": ["evaluate", "capture", "--stage", "post_task", "--step", "after_inspect_scene"],
+       "timeout_s": 10.0},
+
+      {"type": "skill", "name": "evaluate-final-manifest",
+       "skill": "harness",
+       "args": ["evaluate", "finalize"],
+       "timeout_s": 10.0},
 
       {"type": "bus_emit", "name": "evt.attempt.result_spoken", "channel": "evt.log",
        "payload": {"tier": "low", "agent": "per_attempt_v2",

@@ -3,7 +3,7 @@
   OpenEvolve will iteratively rewrite this document, scored by evaluator.py.
   The plan describes how C++ behavior trees integrate with the
   learning-harness, ~/skills, ~/agents, and the innate-os robot OS so
-  that Claude can author BTs and the harness can orchestrate them.
+  that Codex/OpenEvolve can author BTs and the harness can orchestrate them.
 -->
 
 # Behavior-Tree Orchestration Plan (seed)
@@ -16,7 +16,7 @@ Make the robot's behavior orchestrated by **behavior trees**:
 - Each long-running skill is itself a **sub-tree** (retry / fallback / parallel).
 - Trees are **adjustable at runtime** — voice input or operator commands
   swap sub-trees in and out without restarting the stack.
-- Claude **authors and evolves** trees; the harness **executes, evaluates,
+- Codex/OpenEvolve **authors and evolves** trees; the harness **executes, evaluates,
   and replaces** them based on success / failure metrics.
 
 ## 2. Existing pieces (do not duplicate)
@@ -33,8 +33,9 @@ Make the robot's behavior orchestrated by **behavior trees**:
   — bus topology. `evt.log` is the canonical envelope, narration goes
   to `swarm.narration.{text,numeric}`.
 - `~/innate-os/realtime_speech.py` + `inputs/` — voice input is already wired.
-- `maurice_bt_provisioner` is the **Bluetooth** provisioner; the new BT
-  package must use a distinct name (`maurice_behavior_trees`).
+- The existing Bluetooth provisioner package is unrelated to behavior-tree
+  execution; the new BT package must use a distinct name
+  (`maurice_behavior_trees`).
 
 ## 3. Architecture
 

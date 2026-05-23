@@ -406,7 +406,7 @@ channels:
       runs `harness oe run --iterations 2`). The BT planner consumes
       refined_plan instead of the raw operator string. Published once per
       invocation; degraded=true means the raw prompt was echoed because OE
-      or the Claude shim was unavailable.
+      or the LLM shim was unavailable.
 
   # ──────────── Demonstration capture (watch_human_demo skill) ────────────
   - name: ctl.demo.start

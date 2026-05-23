@@ -18,16 +18,16 @@ early_stopping_patience: null
 early_stopping_metric: "combined_score"
 
 llm:
-  # Local Claude CLI shim — same endpoint the rest of the harness uses.
-  api_base: "http://127.0.0.1:11435/v1"
-  api_key: "claude-cli-shim"
+  # Local LLM-compatible shim — same endpoint the rest of the harness uses.
+  api_base: "${HARNESS_OE_API_BASE}"
+  api_key: "llm-shim"
 
   models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   evaluator_models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   temperature: 0.4

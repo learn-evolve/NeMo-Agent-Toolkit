@@ -7,7 +7,7 @@
   *structured plan document* the BT planner can consume. The wrapper skill
   (`~/skills/prompt_refine`) clones this seed for each invocation and writes
   the operator's raw prompt under "## Raw prompt" before running OE. Two
-  iterations of OE+Claude expand the remaining sections.
+  iterations of OE plus the configured model expand the remaining sections.
 
   REQUIRED SECTIONS (evaluator.py enforces presence)
   --------------------------------------------------
@@ -36,7 +36,7 @@
 
 ## Raw prompt
 
-<the wrapper skill rewrites this line with the operator's verbatim prompt>
+The wrapper skill rewrites this line with the operator's verbatim prompt.
 
 ## Refined goal
 
@@ -66,7 +66,10 @@ shape, location, end state). Resolve any ambiguity the operator left implicit.
 
 ## Tool plan
 
-- Step 1: which tool, which inputs, expected output channel.
-- Step 2: ...
-- Step 3: ...
-- (Use ONLY tools from the vocabulary list in the file header.)
+- Step 1: call `observe` to capture current vision and proprioception state.
+- Step 2: use `inspect_scene` to verify target visibility and estimate whether
+  the requested outcome is already satisfied.
+- Step 3: route the refined goal through `goal_router` and `task_supervisor`
+  so continuous planners can select `base_explore`, `sampling_controller`, or
+  `arm_move_to_xyz` as needed.
+- Step 4: call `inspect_scene` again before reporting success.

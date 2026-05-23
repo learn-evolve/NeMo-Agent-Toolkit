@@ -194,7 +194,9 @@ def _start_balanced(text: str) -> float:
 def _cancelled_uses_skip(text: str) -> float:
     """If SkillResult.CANCELLED is returned, prefer skip() over fail() near it."""
     lines = text.splitlines()
-    cancel_idx = [i for i, l in enumerate(lines) if "SkillResult.CANCELLED" in l]
+    cancel_idx = [
+        i for i, line in enumerate(lines) if "SkillResult.CANCELLED" in line
+    ]
     if not cancel_idx:
         return 1.0
     good = 0

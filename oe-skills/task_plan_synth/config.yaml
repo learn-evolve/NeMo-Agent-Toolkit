@@ -1,5 +1,5 @@
 # config.yaml — OE seed-2: task_plan_synth.
-# Drives the local Claude CLI shim (harness claude-shim).
+# Drives the local LLM-compatible shim (harness llm-shim).
 #
 # This is a *per-attempt* project: it is invoked by ~/skills/plan_synth at
 # the synth step of per_attempt_v2. Iteration count is low — we want
@@ -18,15 +18,15 @@ early_stopping_metric: "combined_score"
 convergence_threshold: 0.02
 
 llm:
-  api_base: "http://127.0.0.1:11435/v1"
-  api_key: "claude-cli-shim"
+  api_base: "${HARNESS_OE_API_BASE}"
+  api_key: "llm-shim"
 
   models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   evaluator_models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   temperature: 0.4

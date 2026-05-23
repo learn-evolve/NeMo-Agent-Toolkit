@@ -2,7 +2,7 @@
 # learn — dispatcher for the 3-tier orchestrator.
 #
 # The orchestrator lives at $HARNESS_SKILLS_ROOT/low-ingest/skill.py
-# (default: ~/skills/low-ingest/skill.py). Per CLAUDE.md the harness
+# (default: ~/skills/low-ingest/skill.py). Per AGENTS.md the harness
 # itself ships no skill/agent content — everything is auto-discovered
 # from ~/skills and ~/agents.
 set -euo pipefail

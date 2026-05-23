@@ -2,7 +2,7 @@
 # bt — dispatcher for the bt-runner skill (behavior trees).
 #
 # The skill lives at $HARNESS_SKILLS_ROOT/bt-runner/skill.py
-# (default: ~/skills/bt-runner/skill.py). Per CLAUDE.md the harness
+# (default: ~/skills/bt-runner/skill.py). Per AGENTS.md the harness
 # itself ships no skill content — this is a thin dispatcher.
 set -euo pipefail
 

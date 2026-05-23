@@ -5,7 +5,7 @@ oe_gather_context.py — pull recent failure context for `harness oe stuck`.
 Scans the top-level runs/ tree and the install state/ tree, picks the most
 recent failing trials, and dumps a compact bundle into the destination dir
 (typically oe-skills/stuck/context/). The stuck project's initial_program.md
-then points Claude at this dir; Claude has Read/Bash/WebSearch tools so it
+then points Codex at this dir; Codex has Read/Bash/WebSearch tools so it
 can drill in further during each iteration.
 
 Outputs (all under --out):
@@ -107,7 +107,7 @@ def _gather_narration_tail(harness_root: Path) -> list[str]:
     """Last N lines from any narration sources we can find."""
     candidates = [
         harness_root / "state" / "logs" / "narration.jsonl",
-        harness_root / "state" / "logs" / "stack" / "claude-shim.log",
+        harness_root / "state" / "logs" / "stack" / "llm-shim.log",
         harness_root / "runs" / "narration.jsonl",
     ]
     lines: list[str] = []

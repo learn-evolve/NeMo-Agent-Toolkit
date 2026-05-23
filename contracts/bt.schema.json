@@ -194,11 +194,11 @@
       "properties": {
         "type": { "const": "skill" },
         "name": { "type": "string" },
-        "skill": { "type": "string", "description": "Skill name under ~/skills/<skill>/skill.py" },
+        "skill": { "type": "string", "description": "Skill name under ~/skills/<skill>/skill.py, or reserved name `harness` to run bin/harness with args." },
         "args": { "type": "array", "items": { "type": "string" } },
         "timeout_s": { "type": "number", "minimum": 0.1, "maximum": 600.0, "default": 30.0, "description": "Wall-clock cap for the subprocess. Long-lived services belong in harness up continuous services, not in trees. Use service_check to assert a supervised service is alive." }
       },
-      "description": "Spawn ~/skills/<skill>/skill.py as a short-lived subprocess. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise. Do not use skill leaves for daemons or ROS infrastructure; put those under harness up and reference them with service_check."
+      "description": "Spawn ~/skills/<skill>/skill.py as a short-lived subprocess, or `bin/harness` when skill is `harness`. RUNNING while alive; SUCCESS on exit 0; FAILURE otherwise. Do not use skill leaves for daemons or ROS infrastructure; put those under harness up and reference them with service_check."
     },
     "LeafBusEmit": {
       "type": "object",
@@ -234,7 +234,7 @@
         "name": { "type": "string" },
         "prompt": { "type": "string" },
         "output_schema_ref": { "type": "string", "description": "Optional path to a JSONSchema file describing the LLM's response shape. When absent, the reply is accepted as-is." },
-        "model": { "type": "string", "default": "claude-haiku-4-5" },
+        "model": { "type": "string", "default": "${HARNESS_REASONING_MODEL}" },
         "cache_key": { "type": "string", "description": "Optional dedup key; the runner reuses a cached decision per (tree_id, cache_key) within one trial." }
       },
       "description": "Event-driven LLM leaf. The runner publishes a request and returns RUNNING until the response lands; resolves to SUCCESS with the parsed object, or FAILURE on schema-validation error."

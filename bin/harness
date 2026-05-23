@@ -11,21 +11,22 @@ SHLIB="$ROOT/shlib"
 
 usage() {
   cat <<'EOF'
-harness — bootstrap & manage ~/.claude, ~/.openclaw
+harness — bootstrap & manage Codex, Openclaw, and the robot learning stack
 
 usage: harness <command> [args]
 
 commands:
   status                  show installed tools, shell wiring, link state
   setup                   full bootstrap (detect → install → link → shell)
-  install <tool>          install one tool: claude | openclaw | all
+  install <tool>          install one tool: codex | openclaw | all
   link [--dry-run|--force]   (re)link shared skills/, agents/ into tool homes
   shell                   add `source env.sh` to ~/.zshrc and ~/.bashrc
   refs <sub>              manage VCS reference imports: list | sync | add | path
   mounts <sub>            manage local symlink mounts:  list | link | add | path
   redis  <sub>            manage local Redis container:  up | down | status | ping | shell | logs | url
   foxglove <sub>          manage foxglove_bridge:        up | down | status | logs | url
-  claude-shim <sub>       OpenAI-compatible Claude CLI shim: up | down | status | ping | logs | url
+  llm-shim <sub>          OpenAI/Anthropic-compatible LLM shim: up | down | status | ping | logs | url
+  codex-shim <sub>        compatibility alias for llm-shim
   oe <sub>                run OpenEvolve projects:       list | run | stuck | path | help
   up [--no-ros] [--no-agents] [<comp>]   bring stack up (redis -> obs_bridge -> agents)
   down [<comp>]           stop the stack (or one component)
@@ -37,6 +38,7 @@ commands:
   agents-share <sub>      manage ~/agents (git repo):    list | new | publish | pull | peer-* | status
   learn <sub>             3-tier orchestrator:           start | stop | status | replan
   episode <sub>           manual HF push for a trial:    close <trial-dir>
+  evaluate <sub>          stage evaluator:               capture | finalize
   hf <sub>                unified HF push:               trial | skill | experiment | messages
   reset                   request bot reset + snapshot to state/snapshots/
   observe                 one-shot read of obs_bridge state from the bus
@@ -53,7 +55,7 @@ commands:
 
 env vars:
   HARNESS_DRY_RUN=1                  preview without executing
-  HARNESS_CLAUDE_INSTALL_CMD=...     override claude installer
+  HARNESS_CODEX_INSTALL_CMD=...      override codex installer
   HARNESS_OPENCLAW_INSTALL_CMD=...   override openclaw installer
   HARNESS_OPENCLAW_PREFIX=...        vendored npm prefix for openclaw
 EOF
@@ -78,7 +80,8 @@ case "$cmd" in
   mounts)  exec bash "$CMD/refs/mounts.sh" "$@" ;;
   redis)   exec bash "$CMD/stack/redis.sh" "$@" ;;
   foxglove) exec bash "$CMD/stack/foxglove.sh" "$@" ;;
-  claude-shim) exec bash "$CMD/stack/claude_shim.sh" "$@" ;;
+  llm-shim)    exec bash "$CMD/stack/llm_shim.sh" "$@" ;;
+  codex-shim)  exec bash "$CMD/stack/codex_shim.sh" "$@" ;;
   oe)          exec bash "$CMD/learn/oe.sh"          "$@" ;;
   up)      exec bash "$CMD/stack/up.sh" up "$@" ;;
   down)    exec bash "$CMD/stack/up.sh" down "$@" ;;
@@ -89,6 +92,7 @@ case "$cmd" in
   agents-share)  exec bash "$CMD/learn/aagents.sh" "$@" ;;
   learn)   exec bash "$CMD/learn/learn.sh" "$@" ;;
   episode) exec bash "$CMD/learn/episode.sh" "$@" ;;
+  evaluate) exec bash "$CMD/learn/evaluate.sh" "$@" ;;
   reset)   exec bash "$CMD/learn/reset.sh" "$@" ;;
   observe) exec bash "$CMD/learn/observe.sh" "$@" ;;
   plan)    exec bash "$CMD/learn/plan.sh" "$@" ;;
@@ -118,19 +122,19 @@ case "$cmd" in
   install)
     target="${1:-}"
     case "$target" in
-      claude|openclaw) exec bash "$CMD/install/$target.sh" ;;
+      codex|openclaw) exec bash "$CMD/install/$target.sh" ;;
       all|"")
-        for t in claude openclaw; do
+        for t in codex openclaw; do
           bash "$CMD/install/$t.sh" || true
         done
         ;;
-      *) echo "unknown tool: $target (claude|openclaw|all)" >&2; exit 2 ;;
+      *) echo "unknown tool: $target (codex|openclaw|all)" >&2; exit 2 ;;
     esac
     ;;
   doctor)
     fail=0
     . "$SHLIB/common.sh"
-    for tool in claude openclaw; do
+    for tool in codex openclaw; do
       if [ "$tool" = openclaw ]; then
         [ -x "$OPENCLAW_HOME/bin/openclaw" ] || command -v openclaw >/dev/null 2>&1 \
           || { err "openclaw not runnable"; fail=1; }

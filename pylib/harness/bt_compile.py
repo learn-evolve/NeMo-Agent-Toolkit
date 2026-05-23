@@ -40,16 +40,21 @@ import json
 import os
 import subprocess
 import sys
-import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import jsonschema
 import py_trees
 from py_trees import common as pt_common
+
+
+DEFAULT_REASONING_MODEL = os.environ.get(
+    "HARNESS_BT_RESPONDER_MODEL",
+    os.environ.get("HARNESS_REASONING_MODEL", "gpt-5.4-mini"),
+)
 
 
 # ── ctx (passed to every leaf via closure) ───────────────────────────────────
@@ -305,7 +310,12 @@ class SkillLeaf(_CtxLeaf):
 
     def update(self) -> pt_common.Status:
         if self._proc is None:
-            script = self.ctx.skills_root / self.skill / "skill.py"
+            if self.skill == "harness":
+                cmd = [str(self.ctx.harness_root / "bin" / "harness"), *self.args]
+                script = self.ctx.harness_root / "bin" / "harness"
+            else:
+                script = self.ctx.skills_root / self.skill / "skill.py"
+                cmd = [sys.executable, str(script), *self.args]
             if not script.is_file():
                 if self.ctx.narration is not None:
                     self.ctx.narration.say(
@@ -317,7 +327,7 @@ class SkillLeaf(_CtxLeaf):
             except OSError:
                 self._log_fh = None
             self._proc = subprocess.Popen(
-                [sys.executable, str(script), *self.args],
+                cmd,
                 stdout=self._log_fh or subprocess.DEVNULL,
                 stderr=subprocess.STDOUT,
             )
@@ -500,7 +510,7 @@ class LLMDecision(_CtxLeaf):
 
     def __init__(self, name: str, ctx: TickCtx, prompt: str,
                  output_schema_ref: Optional[str] = None,
-                 model: str = "claude-haiku-4-5",
+                 model: str = DEFAULT_REASONING_MODEL,
                  cache_key: Optional[str] = None):
         super().__init__(name=name, ctx=ctx)
         self.prompt = prompt
@@ -988,7 +998,7 @@ def _compile_node(spec: dict, ctx: TickCtx) -> py_trees.behaviour.Behaviour:
             name=_name_or(spec, "llm_decision"), ctx=ctx,
             prompt=spec["prompt"],
             output_schema_ref=spec.get("output_schema_ref"),
-            model=spec.get("model", "claude-haiku-4-5"),
+            model=spec.get("model", DEFAULT_REASONING_MODEL),
             cache_key=spec.get("cache_key"),
         )
     if t == "wait_seconds":

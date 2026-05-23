@@ -29,7 +29,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 # How many JSONL lines to retain in the events digest.
 EVENT_HEAD = 5
@@ -79,8 +79,8 @@ def _parse_json(line: str) -> Optional[dict]:
 
 def _events_digest(log_path: Path) -> dict:
     """Head + last failures + tail from evt.log sidecar."""
-    head = [_parse_json(l) for l in _head_lines(log_path, EVENT_HEAD)]
-    tail = [_parse_json(l) for l in _tail_lines(log_path, EVENT_TAIL)]
+    head = [_parse_json(line) for line in _head_lines(log_path, EVENT_HEAD)]
+    tail = [_parse_json(line) for line in _tail_lines(log_path, EVENT_TAIL)]
     fails: list[dict] = []
     if log_path.is_file():
         try:

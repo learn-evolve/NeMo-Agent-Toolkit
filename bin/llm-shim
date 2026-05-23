@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-claude-shim — OpenAI- and Anthropic-compatible HTTP server that fronts Codex.
+llm-shim — OpenAI- and Anthropic-compatible HTTP server with a selectable backend.
 
-Lets any tool that speaks the OpenAI Chat Completions API (openevolve,
-LiteLLM-style clients, etc.) OR the Anthropic Messages API (anthropic
-Python SDK) drive the locally installed `codex` CLI. No Anthropic API key
-is required; Codex uses the local Codex login/auth state.
+Lets any tool that speaks the OpenAI Chat Completions API or Anthropic
+Messages API use one stable local endpoint. `LLM_SHIM_BACKEND=codex` runs the
+local LLM backend. `LLM_SHIM_BACKEND=openai` or `anthropic` passes requests
+through to an upstream configured by `LLM_SHIM_BASE_URL` and
+`LLM_SHIM_API_KEY`.
 
 Endpoints:
   GET  /v1/models              → list configured models
@@ -14,7 +15,7 @@ Endpoints:
   GET  /health                 → liveness probe
 
 Usage:
-  claude-shim [--host 127.0.0.1] [--port 11435]
+  llm-shim [--host 127.0.0.1] [--port 11435]
               [--default-model gpt-5.4-mini]
               [--budget-usd 5.0]
 
@@ -30,7 +31,7 @@ Streaming:
 
 Note on multimodal inputs:
   Anthropic-style image content blocks (type=="image") are NOT forwarded
-  to the Codex CLI today — they are replaced inline with a
+  to the local Codex backend today — they are replaced inline with a
   `[image omitted]` placeholder. Text-only Messages requests round-trip
   faithfully.
 """
@@ -47,17 +48,22 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-LOG = logging.getLogger("claude-shim")
+LOG = logging.getLogger("llm-shim")
 
-# Models we recognize. The shim maps legacy Claude names to the configured
-# Codex model so existing harness callers can keep their current config.
-KNOWN_MODELS = (
+# Models we recognize. The local Codex backend maps legacy remote model names
+# to the configured local model so existing harness callers keep working.
+KNOWN_MODELS = tuple(
+    m for m in (
+    os.environ.get("HARNESS_REASONING_MODEL", ""),
+    os.environ.get("LLM_SHIM_MODEL", ""),
     "gpt-5.4-mini",
     "gpt-5.2",
     "gpt-5.3-codex",
@@ -67,6 +73,8 @@ KNOWN_MODELS = (
     "claude-sonnet-4-6",
     "claude-haiku-4-5",
     "claude-haiku-4-5-20251001",
+    )
+    if m
 )
 
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -91,7 +99,7 @@ def _flatten_content(content: Any) -> str:
 
 
 def _materialize_image_url(url: str) -> str | None:
-    """Write data:image URLs to temp files so `codex exec --image` can see them."""
+    """Write data:image URLs to temp files so the local Codex backend can see them."""
     if not isinstance(url, str) or not url.startswith("data:image/"):
         return None
     try:
@@ -396,22 +404,36 @@ def _parse_tool_envelope(raw: str) -> tuple[str, list[dict]]:
 
 
 class CodexRunner:
-    def __init__(self, default_model: str, budget_usd: float | None, codex_bin: str):
+    def __init__(
+        self,
+        default_model: str,
+        budget_usd: float | None,
+        codex_bin: str,
+        backend: str = "codex",
+        base_url: str = "",
+        api_key: str = "",
+    ):
         self.default_model = default_model
         self.budget_usd = budget_usd
         self.codex_bin = codex_bin
+        self.backend = backend
+        self.base_url = base_url
+        self.api_key = api_key
 
     @staticmethod
     def _cli_model(model: str | None) -> str:
         """
-        Translate legacy Claude model IDs into the configured Codex model.
-        Robot callers still pass their historical model strings; this keeps
-        those configs working while removing the Anthropic dependency.
+        Translate legacy remote model IDs into the configured local model.
+        Robot callers still pass historical model strings; this keeps those
+        configs working when the backend is the local LLM backend.
         """
         raw = model or ""
         cleaned = ANSI_RE.sub("", raw).strip()
         low = cleaned.lower()
-        default = os.environ.get("CODEX_SHIM_MODEL", "gpt-5.4-mini")
+        default = os.environ.get(
+            "LLM_SHIM_MODEL",
+            os.environ.get("HARNESS_REASONING_MODEL", "gpt-5.4-mini"),
+        )
         if low in ("opus", "sonnet", "haiku") or low.startswith("claude-"):
             return default
         return cleaned or default
@@ -420,7 +442,7 @@ class CodexRunner:
     def _cli_env() -> dict[str, str]:
         """
         Keep API-key variables out of the Codex child. This service is meant
-        to use the local Codex CLI login/session state, not Anthropic or raw
+        to use the local LLM backend login/session state, not Anthropic or raw
         OpenAI API-key billing from the robot environment.
         """
         env = os.environ.copy()
@@ -445,7 +467,7 @@ class CodexRunner:
         json_schema: dict | None = None,
     ) -> tuple[str, int, int]:
         """
-        Invoke the Codex CLI and return (text, input_tokens, output_tokens).
+        Invoke the LLM backend and return (text, input_tokens, output_tokens).
 
         When `json_schema` is supplied, Codex is invoked with
         `--output-schema`, and the final assistant message is returned as the
@@ -456,7 +478,7 @@ class CodexRunner:
         if system:
             prompt = f"System instructions:\n{system}\n\nUser request:\n{user_text}"
 
-        cwd = os.environ.get("CODEX_SHIM_CWD", str(Path.home()))
+        cwd = os.environ.get("LLM_SHIM_CWD", str(Path.home()))
         schema_path = None
         out_path = None
         try:
@@ -501,9 +523,9 @@ class CodexRunner:
                         pass
 
 
-_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="codex-shim")
-_CODEX_SLOTS = threading.BoundedSemaphore(int(os.environ.get("CODEX_SHIM_MAX_CONCURRENT", "1")))
-_CODEX_ACQUIRE_TIMEOUT_S = float(os.environ.get("CODEX_SHIM_ACQUIRE_TIMEOUT_S", "8.0"))
+_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="llm-shim")
+_LLM_SLOTS = threading.BoundedSemaphore(int(os.environ.get("LLM_SHIM_MAX_CONCURRENT", "1")))
+_LLM_ACQUIRE_TIMEOUT_S = float(os.environ.get("LLM_SHIM_ACQUIRE_TIMEOUT_S", "8.0"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -526,10 +548,47 @@ class Handler(BaseHTTPRequestHandler):
     def _write_anthropic_error(self, status: int, message: str, code: str = "api_error") -> None:
         self._write_json(status, {"type": "error", "error": {"type": code, "message": message}})
 
+    @staticmethod
+    def _join_base_path(base_url: str, path: str) -> str:
+        base = base_url.rstrip("/")
+        if base.endswith("/v1") and path.startswith("/v1/"):
+            return base + path[3:]
+        return base + path
+
+    def _proxy_to_upstream(self, path: str, *, api_style: str) -> None:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length else b""
+        target = self._join_base_path(self.runner.base_url, path)
+        headers = {"Content-Type": self.headers.get("Content-Type", "application/json")}
+        if api_style == "anthropic":
+            headers["x-api-key"] = self.runner.api_key
+            headers["anthropic-version"] = self.headers.get("anthropic-version", "2023-06-01")
+        else:
+            headers["Authorization"] = f"Bearer {self.runner.api_key}"
+        try:
+            req = urllib.request.Request(target, data=raw, method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=float(os.environ.get("LLM_SHIM_TIMEOUT_S", "120"))) as resp:
+                body = resp.read()
+                self.send_response(resp.status)
+                self.send_header("Content-Type", resp.headers.get("Content-Type", "application/json"))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            self.send_response(e.code)
+            self.send_header("Content-Type", e.headers.get("Content-Type", "application/json"))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception as e:
+            LOG.exception("upstream proxy failed")
+            self._write_error(502, str(e), "upstream_error")
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path == "/health":
-            self._write_json(200, {"ok": True, "service": "claude-shim"})
+            self._write_json(200, {"ok": True, "service": "llm-shim", "backend": self.runner.backend})
             return
         if path in ("/v1/models", "/models"):
             now = int(time.time())
@@ -542,6 +601,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
+        if self.runner.backend in ("openai", "openai-compatible"):
+            if path in ("/v1/chat/completions", "/chat/completions"):
+                self._proxy_to_upstream(path, api_style="openai")
+                return
+            self._write_error(400, f"backend '{self.runner.backend}' only proxies OpenAI chat completions")
+            return
+        if self.runner.backend in ("anthropic", "anthropic-compatible"):
+            if path in ("/v1/messages", "/messages"):
+                self._proxy_to_upstream(path, api_style="anthropic")
+                return
+            self._write_error(400, f"backend '{self.runner.backend}' only proxies Anthropic messages")
+            return
         if path in ("/v1/chat/completions", "/chat/completions"):
             self._handle_openai_chat()
             return
@@ -570,14 +641,14 @@ class Handler(BaseHTTPRequestHandler):
         model = req.get("model")
         stream = bool(req.get("stream"))
         # max_tokens / temperature / top_p / seed / max_completion_tokens are accepted but
-        # ignored — codex exec doesn't take them and openevolve doesn't require they be honored.
-        timeout = req.get("timeout") or float(os.environ.get("CODEX_SHIM_TIMEOUT_S", "120"))
+        # ignored by the local Codex backend and openevolve doesn't require they be honored.
+        timeout = req.get("timeout") or float(os.environ.get("LLM_SHIM_TIMEOUT_S", "120"))
 
         system = _extract_system(messages)
         user_text, images = _render_user_block_with_images(messages)
 
-        if not _CODEX_SLOTS.acquire(timeout=_CODEX_ACQUIRE_TIMEOUT_S):
-            self._write_error(503, "codex backend busy", "busy")
+        if not _LLM_SLOTS.acquire(timeout=_LLM_ACQUIRE_TIMEOUT_S):
+            self._write_error(503, "llm backend busy", "busy")
             return
         try:
             text, in_tok, out_tok = self.runner.run(
@@ -585,14 +656,14 @@ class Handler(BaseHTTPRequestHandler):
                 images=images, timeout=timeout
             )
         except subprocess.TimeoutExpired:
-            self._write_error(504, "codex CLI timed out", "timeout")
+            self._write_error(504, "local Codex CLI timed out", "timeout")
             return
         except Exception as e:
-            LOG.exception("codex run failed")
+            LOG.exception("llm backend run failed")
             self._write_error(500, str(e), "codex_error")
             return
         finally:
-            _CODEX_SLOTS.release()
+            _LLM_SLOTS.release()
             for image in images:
                 try:
                     Path(image).unlink()
@@ -664,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
 
         model = req.get("model")
         stream = bool(req.get("stream"))
-        timeout = req.get("timeout") or float(os.environ.get("CODEX_SHIM_TIMEOUT_S", "120"))
+        timeout = req.get("timeout") or float(os.environ.get("LLM_SHIM_TIMEOUT_S", "120"))
 
         system_text = _flatten_anthropic_system(req.get("system"))
         user_text = _render_anthropic_user_block(messages)
@@ -687,8 +758,8 @@ class Handler(BaseHTTPRequestHandler):
             # parse it instead of sending a too-loose schema that Codex rejects.
             json_schema = None
 
-        if not _CODEX_SLOTS.acquire(timeout=_CODEX_ACQUIRE_TIMEOUT_S):
-            self._write_anthropic_error(503, "codex backend busy", "api_error")
+        if not _LLM_SLOTS.acquire(timeout=_LLM_ACQUIRE_TIMEOUT_S):
+            self._write_anthropic_error(503, "llm backend busy", "api_error")
             return
         try:
             text, in_tok, out_tok = self.runner.run(
@@ -699,14 +770,14 @@ class Handler(BaseHTTPRequestHandler):
                 json_schema=json_schema,
             )
         except subprocess.TimeoutExpired:
-            self._write_anthropic_error(504, "codex CLI timed out", "api_error")
+            self._write_anthropic_error(504, "local Codex CLI timed out", "api_error")
             return
         except Exception as e:
-            LOG.exception("codex run failed")
+            LOG.exception("llm backend run failed")
             self._write_anthropic_error(500, str(e), "api_error")
             return
         finally:
-            _CODEX_SLOTS.release()
+            _LLM_SLOTS.release()
 
         # Build Anthropic content blocks.
         content_blocks: list[dict] = []
@@ -823,15 +894,40 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="OpenAI- and Anthropic-compatible HTTP shim for the Codex CLI")
-    ap.add_argument("--host", default=os.environ.get("CLAUDE_SHIM_HOST", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("CLAUDE_SHIM_PORT", "11435")))
-    ap.add_argument("--default-model", default=os.environ.get("CODEX_SHIM_MODEL", "gpt-5.4-mini"))
+    ap = argparse.ArgumentParser(
+        prog="llm-shim",
+        description="OpenAI- and Anthropic-compatible HTTP shim with selectable backend",
+    )
+    ap.add_argument(
+        "--host",
+        default=os.environ.get("LLM_SHIM_HOST", "127.0.0.1"),
+    )
+    ap.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("LLM_SHIM_PORT", "11435")),
+    )
+    ap.add_argument(
+        "--default-model",
+        default=os.environ.get(
+            "LLM_SHIM_MODEL",
+            os.environ.get("HARNESS_REASONING_MODEL", "gpt-5.4-mini"),
+        ),
+    )
+    ap.add_argument(
+        "--backend",
+        choices=("codex", "openai", "openai-compatible", "anthropic", "anthropic-compatible"),
+        default=os.environ.get("LLM_SHIM_BACKEND", "codex"),
+    )
+    ap.add_argument("--base-url", default=os.environ.get("LLM_SHIM_BASE_URL", ""))
+    ap.add_argument("--api-key", default=os.environ.get("LLM_SHIM_API_KEY", ""))
     ap.add_argument("--budget-usd", type=float,
-                    default=float(os.environ.get("CLAUDE_SHIM_BUDGET_USD", "5.0")))
-    ap.add_argument("--codex-bin", default=os.environ.get("CODEX_SHIM_BIN", "codex"))
-    ap.add_argument("--claude-bin", default=None, help=argparse.SUPPRESS)
-    ap.add_argument("--log-level", default=os.environ.get("CLAUDE_SHIM_LOG_LEVEL", "INFO"))
+                    default=float(os.environ.get("LLM_SHIM_BUDGET_USD", "5.0")))
+    ap.add_argument("--codex-bin", default=os.environ.get("LLM_SHIM_CODEX_BIN", "codex"))
+    ap.add_argument(
+        "--log-level",
+        default=os.environ.get("LLM_SHIM_LOG_LEVEL", "INFO"),
+    )
     args = ap.parse_args(argv)
 
     logging.basicConfig(
@@ -839,16 +935,31 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
 
+    backend = args.backend
+    base_url = args.base_url
+    api_key = args.api_key
+    if backend in ("openai", "openai-compatible"):
+        base_url = base_url or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+    elif backend in ("anthropic", "anthropic-compatible"):
+        base_url = base_url or os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
+        api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
+    if backend != "codex" and not api_key:
+        ap.error(f"LLM_SHIM_API_KEY is required for backend '{backend}'")
+
     runner = CodexRunner(
         default_model=args.default_model,
         budget_usd=args.budget_usd if args.budget_usd > 0 else None,
         codex_bin=args.codex_bin,
+        backend=backend,
+        base_url=base_url,
+        api_key=api_key,
     )
     Handler.runner = runner
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    LOG.info("claude-shim listening on http://%s:%s (model=%s budget=$%s)",
-             args.host, args.port, args.default_model, args.budget_usd)
+    LOG.info("llm-shim listening on http://%s:%s (backend=%s model=%s budget=$%s)",
+             args.host, args.port, backend, args.default_model, args.budget_usd)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

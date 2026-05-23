@@ -28,21 +28,32 @@ The operator note (if any) is in `context/note.txt`.
 
 ## 1. Root-cause hypothesis
 
-_TBD — fill in after reading context/recent_failures.md. State the most
-likely root cause in one sentence, then list 2-3 alternative hypotheses
-ranked by likelihood._
+Most likely: the `wave` skill failed during the smoke test because the
+trial executor closed the run without a successful skill result in
+`/home/jetson1/.learning-harness/runs/exp-final/trials/final-t1`.
+Alternatives, ranked lower: the arm stack was not reachable when `wave`
+started; the trial log was incomplete because episode-close ran before
+sidecars flushed; the high-postmortem route did not produce a proposal.
 
 ## 2. Why prior attempts failed
 
-_TBD — summarize what was tried in `already_tried.md`. For each
-attempt, say which assumption it relied on and why that assumption is
-suspect given the failure pattern._
+`context/already_tried.md` reports no proposal, summary, or JSON Patch
+artifacts yet, so there is no evidence that an automated repair was tried.
+The next iteration should first separate skill failure from logging or
+postmortem failure instead of re-running the same trial blindly.
 
 ## 3. Concrete next steps (not previously tried)
 
-1. _TBD — first action, with the exact file path / command / event channel._
-2. _TBD — second action._
-3. _TBD — third action._
+1. Inspect `/home/jetson1/.learning-harness/runs/exp-final/trials/final-t1/trial.json`
+   and `log.jsonl` with `python3 -m json.tool` plus `tail -n 200` to capture
+   the exact `wave` exit reason and any `evt.log` error.
+2. Run `harness bt validate ~/.learning-harness/learning-harness/root.json`
+   and `harness status` to confirm the orchestration layer was valid before
+   blaming the skill.
+3. Publish a manual postmortem trigger with `redis-cli publish
+   ctl.agent.high-postmortem.invoke '{"trial_id":"final-t1"}'`, then check
+   whether `summary.md`, `proposal.md`, or `proposal.diff` appear under the
+   trial directory.
 
 Each step must be reproducible from this document alone. Reference real
 paths under `~/.learning-harness/`, `~/skills/`, `~/agents/`, or
@@ -56,7 +67,7 @@ for offline parsing and summarisation:
 - **Bag captures:** `ros2 bag record -o ~/.learning-harness/runs/<trial>/bag /tf /tf_static /joint_states /camera/* /scan` for ~30 s spanning a reproduction of the failure.
 - **Episode pack:** the existing `~/skills/episode-close/skill.py` already pushes `~/.learning-harness/runs/<trial>/episode.h5` to HuggingFace. Force a push for the most recent failure with `harness episode close ~/.learning-harness/runs/<trial>/`.
 - **Narration + traces:** `~/.learning-harness/runs/<trial>/narration.jsonl` and `llm_traces.jsonl` go up via the same `hf` skill (`harness hf trial <dir>`).
-- **Cloud-side parsing:** the cloud Claude agent (`high-postmortem` runs locally; for deeper analysis we hand the HF dataset URL to a cloud Sonnet call) should:
+- **Cloud-side parsing:** a high-postmortem/debugging agent or external review session should:
   1. Diff the failing trial's `log.jsonl` against the last *successful* trial of the same skill.
   2. Cluster failure reasons across the last 50 trials with the same `spec.skill`.
   3. Return a JSON Patch against the active behavior tree (schema: `~/.learning-harness/contracts/bt.schema.json`).
@@ -85,13 +96,15 @@ external snippets — link instead.
 
 How will we know the fix worked?
 
-- _TBD — the exact metric / channel / file that flips from FAILURE to
-  SUCCESS when the plan is applied. Reference `evt.log`, `swarm.narration.numeric`,
-  trial outcome, etc._
+- The fix works when `trial.json` for the next `wave` smoke run records
+  `outcome: "success"`, `evt.log` contains a matching `ctl.trial.stop`, and
+  `swarm.narration.numeric` has no new failure metric for the same trial id.
 
 ## 7. Escalation
 
 If none of §3 work after one more iteration:
 
-- _TBD — escalation path. Stop the experiment? Page a human? Hand the
-  full HF trace to a cloud Opus session via `harness …`?_
+- If the next run still fails, stop the experiment with `harness learn stop`,
+  push the full trace using `harness hf trial
+  ~/.learning-harness/runs/exp-final/trials/final-t1`, and hand the HF URL
+  plus `context/recent_failures.md` to a cloud debugging session.

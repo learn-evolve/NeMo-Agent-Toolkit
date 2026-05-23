@@ -23,33 +23,38 @@
 
 ## Resolved prompt
 
-`<one-line, imperative, e.g. "Find a yellow block and pick it up.">`
+Find the requested target object, approach until it is reachable, and verify
+the result with `inspect_scene`.
 
 ## Why this plan (5 lines max)
 
-- Operator said: `<raw prompt>`
-- Refined to: `<refined prompt>`
-- Explore telemetry shows: `<one line: detections seen, distance, base state>`
-- Selected approach: `<one line>`
-- Expected success criteria: `<one line, must match inspect_scene mode>`
+- Operator said: the latest verbal task captured by prompt_refine.
+- Refined to: a concrete object, location, and desired end state.
+- Explore telemetry shows: recent detections, distance estimate, and base state.
+- Selected approach: observe, explore if needed, then issue a task command.
+- Expected success criteria: `inspect_scene` reports success for the task mode.
 
 ## Step list
 
-1. `<sub-skill or ctl.goal.override-style step>`
-2. `<…>`
-3. `<…>`
+1. Publish `ctl.task.set` with the resolved prompt and confidence metadata.
+2. If the target is not visible, publish `ctl.goal.override` for
+   `base_explore` to scan nearby viewpoints.
+3. Wait for task progress, then run `inspect_scene` to verify the outcome.
 
 ## Failure modes & abort criteria
 
-- `<symptom>` → `<action>` (e.g. "stuck >5s on same target" → "ctl.voice.feedback verdict=abandon")
+- No target visible after exploration -> publish `ctl.voice.feedback` with
+  verdict `abandon` and request a clearer operator prompt.
+- `inspect_scene` reports failure -> re-emit `ctl.task.set` once with a
+  narrower target description.
 
 ## Hints for the continuous planner
 
 ```yaml
 ctl.task.set:
-  prompt: "<final prompt to send>"
-  color: "<color or null>"
-  shape: "<shape or null>"
+  prompt: "Find the requested target object and verify success."
+  color: null
+  shape: null
   meta:
     source: plan_synth
     confidence: 0.8

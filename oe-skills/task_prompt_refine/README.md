@@ -25,8 +25,8 @@ and is published as `ctl.task.refined` on Redis.
 ## Manual smoke test
 
 ```sh
-# 1. Make sure the Claude shim is up
-harness claude-shim up
+# 1. Make sure the LLM shim is up
+harness llm-shim up
 
 # 2. Fill in a raw prompt and run two iterations
 sed -i 's|<the wrapper skill rewrites this line.*|find a yellow block|' \

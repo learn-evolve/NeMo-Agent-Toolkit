@@ -46,7 +46,7 @@ SKILLS_ROOT = Path(os.environ.get(
     "HARNESS_SKILLS_ROOT", Path.home() / "skills")).resolve()
 AGENTS_ROOT = Path(os.environ.get(
     "HARNESS_AGENTS_ROOT", Path.home() / "agents")).resolve()
-HARNESS_PY = HARNESS_ROOT / "share" / "lib" / "python"
+HARNESS_PY = HARNESS_ROOT / "pylib"
 
 if str(HARNESS_PY) not in sys.path and HARNESS_PY.is_dir():
     sys.path.insert(0, str(HARNESS_PY))

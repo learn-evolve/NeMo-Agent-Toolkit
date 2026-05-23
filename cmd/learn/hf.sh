@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hf — thin wrapper around bin/hf_push.py. Per CLAUDE.md rule 2 the
+# hf — thin wrapper around bin/hf_push.py. Per AGENTS.md rule 2 the
 # dispatcher does no upload logic; that lives in hf_push.py.
 set -euo pipefail
 

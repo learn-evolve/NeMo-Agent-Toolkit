@@ -7,7 +7,7 @@
 #   list                       list known projects under oe-skills/
 #   run  <project> [--iterations N] [--no-shim] [forwarded args...]
 #                              run a project end-to-end:
-#                                 1. ensure the Claude shim is up (unless --no-shim)
+#                                 1. ensure the LLM shim is up (unless --no-shim)
 #                                 2. invoke openevolve-run.py with the project's
 #                                    initial program, evaluator and config
 #                                 3. write outputs to runs/oe/<project>/<ts>/
@@ -35,6 +35,9 @@ OE_ROOT="$HARNESS_VENDOR/openevolve"
 OE_RUNNER="$OE_ROOT/openevolve-run.py"
 PROJECTS_ROOT="$HARNESS_OE_SKILLS"
 OUTPUTS_ROOT="$HARNESS_ROOT/runs/oe"
+OE_MODEL="${HARNESS_OE_MODEL:-${HARNESS_REASONING_MODEL:-${LLM_SHIM_MODEL:-gpt-5.4-mini}}}"
+OE_SECONDARY_MODEL="${HARNESS_OE_SECONDARY_MODEL:-${HARNESS_REASONING_SECONDARY_MODEL:-}}"
+OE_API_BASE="${HARNESS_OE_API_BASE:-${HARNESS_REASONING_API_BASE:-http://127.0.0.1:11435/v1}}"
 
 mkdir -p "$OUTPUTS_ROOT"
 
@@ -83,22 +86,41 @@ cmd_run() {
   # Parse our flags out of the trailing args; the rest are forwarded.
   local want_shim=1
   local oe_args=()
+  local has_primary_model=0
+  local has_secondary_model=0
+  local has_api_base=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-shim) want_shim=0; shift ;;
+      --primary-model) has_primary_model=1; oe_args+=("$1" "${2:?--primary-model needs a value}"); shift 2 ;;
+      --primary-model=*) has_primary_model=1; oe_args+=("$1"); shift ;;
+      --secondary-model) has_secondary_model=1; oe_args+=("$1" "${2:?--secondary-model needs a value}"); shift 2 ;;
+      --secondary-model=*) has_secondary_model=1; oe_args+=("$1"); shift ;;
+      --api-base) has_api_base=1; oe_args+=("$1" "${2:?--api-base needs a value}"); shift 2 ;;
+      --api-base=*) has_api_base=1; oe_args+=("$1"); shift ;;
       *)         oe_args+=("$1"); shift ;;
     esac
   done
 
+  if [ "$has_primary_model" = 0 ]; then
+    oe_args=(--primary-model "$OE_MODEL" "${oe_args[@]}")
+  fi
+  if [ "$has_secondary_model" = 0 ] && [ -n "$OE_SECONDARY_MODEL" ]; then
+    oe_args=(--secondary-model "$OE_SECONDARY_MODEL" "${oe_args[@]}")
+  fi
+  if [ "$has_api_base" = 0 ]; then
+    oe_args=(--api-base "$OE_API_BASE" "${oe_args[@]}")
+  fi
+
   if [ "$want_shim" = 1 ]; then
-    info "ensuring claude-shim is up"
-    bash "$HARNESS_CMD/stack/claude_shim.sh" up
+    info "ensuring llm-shim is up"
+    bash "$HARNESS_CMD/stack/llm_shim.sh" up
   fi
 
   local ts; ts="$(date +%Y%m%d-%H%M%S)"
   local outdir="$OUTPUTS_ROOT/$name/$ts"
   mkdir -p "$outdir"
-  info "oe run: project=$name initial=$(basename "$initial") -> $outdir"
+  info "oe run: project=$name initial=$(basename "$initial") model=$OE_MODEL api_base=$OE_API_BASE -> $outdir"
   dim "  config: $config"
 
   (
@@ -173,7 +195,7 @@ usage() {
 harness oe <subcommand>
 
   list                          list projects under $PROJECTS_ROOT
-  run <project> [args...]       run a project end-to-end; auto-starts claude-shim
+  run <project> [args...]       run a project end-to-end; auto-starts llm-shim
                                 (--no-shim to skip; remaining args forwarded to
                                 openevolve-run.py, e.g. --iterations 5)
   stuck [--cycles N]            gather recent failure context and evolve a

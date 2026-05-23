@@ -1,59 +1,71 @@
-# Recommendations — innate-inc repo integration
+# Recommendations
 
-Generated 2026-05-17 from an inventory of `github.com/innate-inc`'s public
-repos vs. what is currently in `~/innate-os/ros2_ws/src/` and what is
-already a harness ref.
+## Keep the Path Boundary Simple
 
-## TL;DR
+Do not mount, clone, or symlink `innate-os` inside `.learning-harness`.
+Reference the real checkout directly:
 
-- **Added as harness refs (safe; live in `.learning-harness/`)**:
-  `graspgen`, `innate-uninavid`, `behavior-examples`, `act`,
-  `ros-websocket`, `mars-firmware`, `robohacks-utils`.
-  All seven are auto-synced by `harness refs sync`.
-- **Recommend cloning into `innate-os/ros2_ws/src/`** (touches live tree —
-  confirm before any of these): `behavior-examples` (as
-  `brain/behavior_examples`), `ros-websocket` (only if you want a lighter
-  ROS↔WebSocket gateway than rosbridge).
-- **Recommend keeping as refs only**: everything else. Either it's not a
-  ROS package (`act`, `graspgen`, `mars-firmware`, `habitat-*`,
-  `robohacks-utils`) or it already has a client stub inside innate-os
-  (`innate-uninavid`'s ROS client is at
-  `ros2_ws/src/cloud/innate_uninavid`).
+```sh
+INNATE_OS_ROOT=/home/jetson1/innate-os
+INNATE_OS_DIR=/home/jetson1/innate-os
+```
 
----
+This avoids accidental edits to a duplicate tree and makes process listings,
+logs, and stack scripts easier to reason about.
 
-## Full table
+## Keep Provider Names Behind the Shim
 
-| innate-inc repo      | What it is                                       | In innate-os today? | Recommended placement |
-| -------------------- | ------------------------------------------------ | ------------------- | --------------------- |
-| innate-os            | The robot OS itself                              | YES (this tree)     | — |
-| docs                 | Mintlify documentation source                    | no                  | Skip — redundant with `innate-docs` ref. |
-| innate-docs          | Published docs site source                       | as ref              | Already a ref. |
-| web-docs             | Pinned docs site                                 | no                  | Skip — same content as `docs` / `innate-docs`. |
-| ACT                  | Manipulation policy training code                | no (checkpoints referenced by skills like `pick_socks`) | **Ref** (added). Belongs alongside harness, not on the bot. Use to retrain policies and drop the resulting `.pth` into `~/innate-os/skills/<name>/`. |
-| GraspGen             | RGB-D grasping demo via ROS Bridge               | no                  | **Ref** (added). README says "running off robot", so keep external. Pulls in SAM2 + GraspGen weights (large). |
-| innate-uninavid      | VLN inference server (WebSocket)                 | client only (`brain/innate_uninavid`) | **Ref** (added). Run as a Docker service either on the Jetson or off-board; bot points at `ws://<host>:9000`. |
-| behavior-examples    | Library of BASIC behaviors                       | no                  | **Ref** (added) **and** consider cloning into `innate-os/ros2_ws/src/brain/` so the agents can chain them. Decision needed. |
-| ros-websocket        | Lighter WebSocket gateway for ROS2 (C++, 4 ⭐)  | no (rosbridge in use) | **Ref** (added). Drop-in candidate for replacing `rosbridge_server` in `maurice_control`. Lower latency / cleaner for the app's traffic. |
-| mars-firmware        | C++ firmware for Jetson↔hardware PCB             | no                  | **Ref** (added). Informational only; flashed via separate tooling. |
-| habitat-lab          | Fork of FB Research embodied-AI training         | no                  | Skip for now — huge (673 forks of upstream), useful only if you do sim training. Add later if needed. |
-| habitat-sim          | Embodied-AI simulator                            | no                  | Same — skip unless training in sim. |
-| L3MVN                | LLM-based visual nav baseline                    | no                  | Skip — research baseline; only add if comparing against Uni-NaVid. |
-| robohacks-utils      | Misc utility library                             | no                  | **Ref** (added). Low-cost; useful when hacking. |
-| nfc-test-app         | NFC test app                                     | no                  | Skip — niche. |
-| .github              | Org config                                       | no                  | Skip. |
+The runtime uses a model-agnostic LLM shim:
 
-## Concrete next steps
+- `bin/llm-shim` contains the actual LLM-compatible server.
+- `harness llm-shim` is the primary command.
+- Provider-specific names are compatibility wrappers only.
 
-1. **Decide**: clone `behavior-examples` into
-   `innate-os/ros2_ws/src/brain/behavior_examples`? It would make its
-   skills loadable through innate's existing skill discovery. Cost: adds
-   a dependency to the bot's build. (Recommended: yes.)
-2. **Decide**: swap `rosbridge_server` for `innate-inc/ros-websocket`
-   in `maurice_control`? Cost: a C++ build + small refactor of the
-   websocket bring-up; benefit: lower latency for the app. (Recommended:
-   evaluate only, do not switch until benchmarked.)
-3. **Out of scope for the harness** but useful: install GraspGen on
-   your dev workstation (it's CUDA-heavy) and point it at the bot via
-   `ws://<robot-ip>:9090` (rosbridge) or `:8765` (foxglove bridge) —
-   gives you a 3D grasp planner you can drive interactively.
+Prefer `LLM_SHIM_*` env vars. Use provider names only as backend values,
+model IDs, or compatibility aliases.
+
+## Make OE Context Explicit
+
+`harness oe stuck` gathers good failure context. The prompt-refine and
+plan-synth projects should use the same explicit context discipline:
+
+- write invocation-specific context files,
+- include a manifest,
+- score whether generated output cites real files/channels/tools,
+- avoid relying on a model to discover all context from the filesystem.
+
+Use `harness.inventory.write_full_oe_context()` for broad context bundles.
+
+## Keep Plain `harness up` Safe
+
+Do not add motion-capable services to the default safe start set. New services
+that can move base or arm should be added to `MOTION_CONTINUOUS_SERVICES` in
+`cmd/stack/up.sh` so they require:
+
+```sh
+harness up --with-motion
+```
+
+## Broaden Tests Carefully
+
+The current local test suite is pure and safe. Add more tests in this order:
+
+1. More schema/asset tests for BTs and contracts.
+2. Pure unit tests for shell-generated files and Python helpers.
+3. Dry-run tests for OE context gathering.
+4. Integration tests behind explicit opt-in env vars for Redis, ROS, and robot
+   motion.
+
+Do not make `uv run pytest` depend on a live robot.
+
+## Generated Output Policy
+
+Generated plans and BTs should land in proposed/output directories first:
+
+```text
+learning-harness/proposed/
+runs/oe/<project>/<timestamp>/
+```
+
+Promotion should require validation and review. This keeps Codex/OE useful for
+iteration without handing it unbounded runtime authority.

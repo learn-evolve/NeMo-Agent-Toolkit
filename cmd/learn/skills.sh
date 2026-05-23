@@ -13,7 +13,7 @@
 #   peer-import <name>         copy a skill from ~/skills.peer into ~/skills (manual review!)
 #   status                     git status of ~/skills
 #
-# Per CLAUDE.md, this is a thin dispatcher around git + filesystem.
+# Per AGENTS.md, this is a thin dispatcher around git + filesystem.
 set -euo pipefail
 
 SKILLS_ROOT="${HARNESS_SKILLS_ROOT:-$HOME/skills}"

@@ -12,7 +12,7 @@ trial:
 
 mid:
   plan_amend_hz: 2.0
-  model: claude-haiku-4-5-20251001
+  model: ${HARNESS_REASONING_MODEL}
   buffer_log_lines: 32
   buffer_obs_seconds: 4.0
   tool_choice: any
@@ -20,8 +20,8 @@ mid:
   cot_stream_to_annotate: true
 
 high:
-  claude_model: claude-opus-4-7
-  claude_max_tokens: 8192
+  model: ${HARNESS_REASONING_MODEL}
+  max_tokens: 8192
   cache_control: ephemeral
   cot_stream_to_annotate: true
   triggers:

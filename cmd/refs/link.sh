@@ -2,11 +2,10 @@
 # Symlink ~/skills and ~/agents into each tool's expected path.
 # Idempotent and non-destructive. Pass --force to replace existing entries.
 #
-# Per CLAUDE.md the harness ships no skill or agent content of its own.
+# Per AGENTS.md the harness ships no skill or agent content of its own.
 # Skills live at ${HARNESS_SKILLS_ROOT:-$HOME/skills} (git repo) and
 # agents at ${HARNESS_AGENTS_ROOT:-$HOME/agents}. This script exposes
-# those roots to ~/.claude/skills and ~/.openclaw/plugin-skills/shared
-# so tools can discover them without duplicate trees.
+# those roots to Codex and Openclaw without duplicate trees.
 set -euo pipefail
 # shellcheck source=../../shlib/common.sh
 . "$(dirname "$0")/../../shlib/common.sh"
@@ -36,9 +35,9 @@ link_pair() {
 
 info "linking ~/skills + ~/agents into tools ${HARNESS_DRY_RUN:+(dry-run)}"
 
-# Claude: surface the whole skills + agents roots at ~/.claude/{skills,agents}.
-link_pair "$HARNESS_SKILLS_ROOT" "$CLAUDE_HOME/skills"                  "$CLAUDE_HOME"
-link_pair "$HARNESS_AGENTS_ROOT" "$CLAUDE_HOME/agents"                  "$CLAUDE_HOME"
+# Codex: surface the whole skills + agents roots at ~/.codex/{skills,agents}.
+link_pair "$HARNESS_SKILLS_ROOT" "$CODEX_HOME/skills"                   "$CODEX_HOME"
+link_pair "$HARNESS_AGENTS_ROOT" "$CODEX_HOME/agents"                   "$CODEX_HOME"
 
 # Openclaw: namespaced sub-dirs so the symlink doesn't clobber per-install entries.
 link_pair "$HARNESS_SKILLS_ROOT" "$OPENCLAW_HOME/plugin-skills/shared"  "$OPENCLAW_HOME"

@@ -1,3 +1,0 @@
-{"ts":1779055047.8198602,"tier":"low","agent":"log-stream","event":"log.stream.trial_open","trial_id":"final-t1","exp_id":"final","trace_id":null,"data":{"path":"/home/jetson1/.learning-harness/runs/exp-final/trials/final-t1"}}
-{"ts":1779055047.8409028,"tier":"low","agent":"low-ingest","event":"low.ingest.streak","trial_id":null,"exp_id":"prod","trace_id":null,"data":{"event":"evt.attempt.failure","count":5,"target":"high-skill-author"}}
-{"ts":1779055047.8422241,"tier":"high","agent":"high-skill-author","event":"skill.authored.skipped","trial_id":"final-t1","exp_id":null,"trace_id":null,"data":{"reason":"phase_a_stub","trigger_channel":"evt.attempt.failure","trigger_payload_keys":["attempt","reason","trial_id"]}}

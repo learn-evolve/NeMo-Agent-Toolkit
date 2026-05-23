@@ -33,7 +33,7 @@ ALL_AGENTS=("${INNATE_AGENTS[@]}" "${OPTIONAL_AGENTS[@]}")
 
 # Continuous services — `harness up` brings EVERYTHING in this list up in order.
 #
-# Three tiers (per CLAUDE.md: LOW skills / MID corrector+tester / HIGH on-demand):
+# Three tiers (per AGENTS.md: LOW skills / MID corrector+tester / HIGH on-demand):
 #   LOW  : long-running skills under ~/skills/ that subscribe to the bus + ROS
 #   MID  : long-running ~/agents/ that propose corrections + walk plans
 #   HIGH : NOT in this list — `high-planner`, `high-postmortem`, and
@@ -66,10 +66,15 @@ CONTINUOUS_SERVICES=(
   # `harness start --quiet` flag exports HARNESS_NARRATOR_QUIET=1.
   "narrator:python3 $HOME/skills/narrator/skill.py"
 
+  # Safe ROS sensor bringup: stereo camera + perception only. No arm driver,
+  # no planner, no task_filter /arm_goal bridge, no cloud task stack.
+  "maurice_sensors:ros2 launch maurice_bringup maurice_bringup.launch.py with_arm:=false with_planner:=false with_task_filter:=false with_arm_camera:=false with_multi_yolo:=false with_cloud:=false"
+
   # ─── LOW tier: innate suite (ROS) ────────────────────────────────────
   # One launch covers everything ROS-side the harness needs:
   #   robot_state_publisher, bringup_core, lidar, main_camera, stereo_depth,
-  #   arm_core, seg_localize_track, task_filter_node, sampling_controller,
+  #   arm_core, seg_localize_track, task_filter_node, arm_controller,
+  #   arm_command_mux,
   #   obs_bridge, and (with_cloud:=true, default) the cloud bridges:
   #   perception_bridge, innate_logger, innate_uninavid, innate_training_node,
   #   brain_client. See maurice_bringup.launch.py for the launch-arg knobs.
@@ -88,7 +93,7 @@ CONTINUOUS_SERVICES=(
   "vlm_depth_guide:python3 $HOME/skills/vlm_depth_guide/skill.py"
   # preset_executor: turns `ctl.arm.focus_preset` (a named joint-space
   # preset + TTL) into a stream of Cartesian goals on
-  # `/perception/target_pose`. Backend-agnostic — drives both
+  # `/arm_goal`. Backend-agnostic — drives both
   # arm_controller and cumotion_planner through the preset's keypoints
   # via FK. Needed for the `arm_goto_preset` BT skill to function on the
   # cumotion backend (arm_controller also gets the focus_preset bias
@@ -106,7 +111,7 @@ CONTINUOUS_SERVICES=(
   # Advisory in spirit — consumers opt in by switching to `_vlm` topics.
   "vlm_detection_critic:python3 $HOME/skills/vlm_detection_critic/skill.py"
   # scene_critic: clinical 5 Hz wrist-scene critic. Pairs the raw wrist
-  # frame with YOLO's annotated debug frame and POSTs both to claude-shim
+  # frame with YOLO's annotated debug frame and POSTs both to llm-shim
   # for a strict-JSON workspace description + per-detection corrections.
   # Bypasses the chatty brain node. Publishes evt.scene.wrist.detailed.
   "scene_critic:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/scene_critic/skill.py"
@@ -135,11 +140,32 @@ CONTINUOUS_SERVICES=(
   # bt-author runs BEFORE bt-runner so the first patch-proposal request
   # from a postmortem finds a listener (Redis pubsub has no buffer; a late
   # subscriber misses the message). v1 = deterministic no-op stub; v2
-  # wires Claude (Haiku for low-cost edits, Opus for structural rewrites).
+  # wires the LLM shim for low-cost edits or structural rewrites.
   "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
-  # bt-runner — top-level orchestrator. Loads root.pick_all.json and ticks it
-  # forever. This is the high-level task of putting every block in the crate.
-  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.pick_all.json --max-ticks 5000000 --tick-hz 10 --trace"
+  # bt-runner — top-level orchestrator. Loads root.json and ticks it forever.
+  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/learning-harness/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+)
+
+# Services in this set can cause robot motion directly, launch controllers, or
+# drive task execution that can hand off to motion. They are never started by a
+# plain `harness up`; use `harness up --with-motion` or start one explicitly.
+MOTION_CONTINUOUS_SERVICES=(
+  sysmon
+  maurice_bringup
+  goal_router
+  task_supervisor
+  base_explore
+  preset_executor
+  arm_mux
+  vlm_depth_guide
+  vlm_detection_critic
+  scene_critic
+  look_around_inspector
+  bt_refine_bridge
+  mid-corrector
+  mid-skill-tester
+  bt-author
+  bt-runner
 )
 
 ensure_dir "$AGENTS_STATE" >/dev/null 2>&1 || mkdir -p "$AGENTS_STATE"
@@ -279,23 +305,23 @@ _codex_agent_is_running() {
   [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
 }
 
-# claude-shim: local OpenAI-compatible HTTP server that fronts Codex.
-# Required by vlm_depth_guide and any skill that POSTs to claude-shim's
+# llm-shim: local OpenAI-compatible HTTP server that uses the selected LLM backend.
+# Required by vlm_depth_guide and any skill that POSTs to the shim's
 # /v1/chat/completions endpoint (default http://127.0.0.1:11435). Brought up
 # alongside redis so VLM-calling continuous services find it ready.
-_claude_shim_up() {
-  bash "$LIB_DIR/claude_shim.sh" up || return 1
-  local pf="$AGENTS_STATE/claude-shim.pid"
-  _stack_set claude_shim up "pid=$(cat "$pf" 2>/dev/null)"
+_llm_shim_up() {
+  bash "$LIB_DIR/llm_shim.sh" up || return 1
+  local pf="$AGENTS_STATE/llm-shim.pid"
+  _stack_set llm_shim up "pid=$(cat "$pf" 2>/dev/null)"
 }
 
-_claude_shim_down() {
-  bash "$LIB_DIR/claude_shim.sh" down || true
-  _stack_set claude_shim down
+_llm_shim_down() {
+  bash "$LIB_DIR/llm_shim.sh" down || true
+  _stack_set llm_shim down
 }
 
-_claude_shim_is_running() {
-  local pf="$AGENTS_STATE/claude-shim.pid"
+_llm_shim_is_running() {
+  local pf="$AGENTS_STATE/llm-shim.pid"
   [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null
 }
 
@@ -363,8 +389,27 @@ _continuous_cmd_for() {
 _continuous_names() {
   local entry
   for entry in "${CONTINUOUS_SERVICES[@]}"; do
+    local name="${entry%%:*}"
+    if [ "${HARNESS_UP_WITH_MOTION:-0}" != "1" ] && _is_motion_continuous "$name"; then
+      continue
+    fi
+    printf '%s\n' "$name"
+  done
+}
+
+_all_continuous_names() {
+  local entry
+  for entry in "${CONTINUOUS_SERVICES[@]}"; do
     printf '%s\n' "${entry%%:*}"
   done
+}
+
+_is_motion_continuous() {
+  local name="$1" item
+  for item in "${MOTION_CONTINUOUS_SERVICES[@]}"; do
+    [ "$item" = "$name" ] && return 0
+  done
+  return 1
 }
 
 _continuous_start() {
@@ -544,7 +589,7 @@ _continuous_down() {
     if _continuous_is_running "$name"; then
       _continuous_stop "$name"
     fi
-  done < <(_continuous_names)
+  done < <(_all_continuous_names)
 }
 
 _log_monitor_is_running() {
@@ -689,13 +734,15 @@ _agents_down() {
 
 cmd_up_usage() {
   cat >&2 <<'EOF'
-harness up [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<component>]
+harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<component>]
 
   Bring up the local stack in dependency order:
-    redis (required) -> foxglove (ROS, optional) -> continuous (planner, opt)
+    redis (required) -> foxglove (ROS, optional) -> continuous (safe by default)
       -> agents (optional)
 
   Options:
+    --with-motion   also start motion-capable continuous services
+                    (maurice_bringup, routers, planners, BT runner)
     --no-ros        skip foxglove AND ros-based continuous services
     --no-foxglove   skip foxglove_bridge remote visualization
     --no-agents     skip innate-os agents (harness_agent, role_agent)
@@ -714,13 +761,15 @@ EOF
 }
 
 cmd_up() {
-  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_claude_shim=0 no_codex_agent=0 only=""
+  local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_llm_shim=0 no_codex_agent=0 only=""
+  export HARNESS_UP_WITH_MOTION="${HARNESS_UP_WITH_MOTION:-0}"
   while [ $# -gt 0 ]; do
     case "$1" in
+      --with-motion)   HARNESS_UP_WITH_MOTION=1; shift ;;
       --no-ros)        no_ros=1; shift ;;
       --no-foxglove)   no_foxglove=1; shift ;;
       --no-codex-agent) no_codex_agent=1; shift ;;
-      --no-claude-shim) no_claude_shim=1; shift ;;
+      --no-llm-shim) no_llm_shim=1; shift ;;
       --no-agents)     no_agents=1; shift ;;
       --no-continuous) no_continuous=1; shift ;;
       -h|--help)       cmd_up_usage; return 0 ;;
@@ -737,7 +786,7 @@ cmd_up() {
       foxglove)   _foxglove_up   || true; return 0 ;;
       codex-agent|codex_agent) _codex_agent_up || true; return 0 ;;
       log-monitor|log_monitor|stack-logs|stack_logs) _log_monitor_start || true; return 0 ;;
-      claude-shim|claude_shim) _claude_shim_up || true; return 0 ;;
+      llm-shim|llm_shim|codex-shim|codex_shim) _llm_shim_up || true; return 0 ;;
       continuous) _continuous_up || true; return 0 ;;
       agents)     _agents_up     || true; return 0 ;;
       *)
@@ -793,11 +842,11 @@ cmd_up() {
     info "obs_bridge: skipped (--no-ros)"
     _stack_set obs_bridge skipped "--no-ros"
   fi
-  if [ "$no_claude_shim" = 0 ]; then
-    _claude_shim_up || warn "claude-shim up failed — VLM-calling skills (vlm_depth_guide, vlm-labeler) will degrade"
+  if [ "$no_llm_shim" = 0 ]; then
+    _llm_shim_up || warn "llm-shim up failed — VLM-calling skills (vlm_depth_guide, vlm-labeler) will degrade"
   else
-    info "claude-shim: skipped (--no-claude-shim)"
-    _stack_set claude_shim skipped "--no-claude-shim"
+    info "llm-shim: skipped (--no-llm-shim)"
+    _stack_set llm_shim skipped "--no-llm-shim"
   fi
   if [ "$no_codex_agent" = 0 ]; then
     _codex_agent_up || warn "codex-agent up failed — persistent Codex tmux shell unavailable"
@@ -822,12 +871,19 @@ cmd_up() {
     fi
   fi
   if [ "$no_continuous" = 0 ]; then
+    if [ "$HARNESS_UP_WITH_MOTION" = "1" ]; then
+      export HARNESS_INGEST_ENABLE_SUBPROCESS=1
+      info "continuous: starting safe + motion services (--with-motion)"
+    else
+      export HARNESS_INGEST_ENABLE_SUBPROCESS=0
+      info "continuous: starting listen/log services only (use --with-motion for robot task stack)"
+    fi
     _continuous_up || warn "one or more continuous services failed — continuing"
   else
     info "continuous: skipped (--no-continuous)"
     while IFS= read -r n; do
       _stack_set "continuous.$n" skipped "--no-continuous"
-    done < <(_continuous_names)
+    done < <(_all_continuous_names)
   fi
   if [ "$no_agents" = 0 ]; then
     _agents_up || warn "one or more agents failed — continuing"
@@ -863,7 +919,7 @@ cmd_down() {
       foxglove)   _foxglove_down;   return 0 ;;
       codex-agent|codex_agent) _codex_agent_down; return 0 ;;
       log-monitor|log_monitor|stack-logs|stack_logs) _log_monitor_stop; return 0 ;;
-      claude-shim|claude_shim) _claude_shim_down; return 0 ;;
+      llm-shim|llm_shim|codex-shim|codex_shim) _llm_shim_down; return 0 ;;
       continuous) _continuous_down; return 0 ;;
       agents)     _agents_down;     return 0 ;;
       *)
@@ -884,7 +940,7 @@ cmd_down() {
   _continuous_down
   _log_monitor_stop
   _foxglove_down
-  _claude_shim_down
+  _llm_shim_down
   _codex_agent_down
   _obs_bridge_down
   _redis_down
@@ -933,8 +989,8 @@ _component_state() {
         echo -e "not running\t-"
       fi
       ;;
-    claude_shim)
-      local pf="$AGENTS_STATE/claude-shim.pid"
+    llm_shim)
+      local pf="$AGENTS_STATE/llm-shim.pid"
       if [ -f "$pf" ] && kill -0 "$(cat "$pf")" 2>/dev/null; then
         echo -e "up\t$(cat "$pf")"
       else
@@ -975,8 +1031,8 @@ _component_state() {
 cmd_status() {
   printf '%-30s %-12s %-18s %s\n' COMPONENT STATE PID/CONTAINER SINCE
   printf '%-30s %-12s %-18s %s\n' "----------" "-----" "-------------" "-----"
-  local rows=(redis obs_bridge foxglove codex_agent claude_shim log_monitor)
-  while IFS= read -r n; do rows+=("continuous.$n"); done < <(_continuous_names)
+  local rows=(redis obs_bridge foxglove codex_agent llm_shim log_monitor)
+  while IFS= read -r n; do rows+=("continuous.$n"); done < <(_all_continuous_names)
   for a in "${INNATE_AGENTS[@]}"; do rows+=("agent.$a"); done
   local row state_pid state pid since
   for row in "${rows[@]}"; do
@@ -1105,7 +1161,7 @@ Production launcher for the local stack (Stage C C.7 runtime).
   logs    <component> [--tail N]                  view logs
   agents  <list|start|stop|status>                wrap individual agents
 
-Components: redis, obs_bridge, foxglove, codex-agent, claude-shim, continuous, agents
+Components: redis, obs_bridge, foxglove, codex-agent, llm-shim, continuous, agents
             (or any continuous service / innate-os agent name).
 EOF
 }

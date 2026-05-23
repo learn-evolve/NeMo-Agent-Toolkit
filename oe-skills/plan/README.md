@@ -1,13 +1,14 @@
 # plan — BT-orchestration plan-evolution project
 
 Evolves `initial_program.md` (the seed plan for behavior-tree orchestration)
-using `evaluator.py` (rubric scorer) and the local Claude CLI shim.
+using `evaluator.py` (rubric scorer) and the local LLM-backed compatible
+shim.
 
 ## Quick start
 
 ```sh
-# 1. start the OpenAI-compatible Claude CLI shim
-harness claude-shim up
+# 1. start the OpenAI-compatible LLM shim
+harness llm-shim up
 
 # 2. run one short evolution (auto-starts the shim if it's down)
 harness oe run plan --iterations 3
@@ -16,16 +17,16 @@ harness oe run plan --iterations 3
 ls ~/.learning-harness/runs/oe/plan/
 
 # 4. stop the shim when done
-harness claude-shim down
+harness llm-shim down
 ```
 
 ## Layout
 
-- `initial_program.md` — seed plan document (edited by Claude each iteration).
+- `initial_program.md` — seed plan document (edited by the model each iteration).
 - `evaluator.py` — `evaluate(path) -> dict[str, float]`; `combined_score` is
   the mean of the rubric dimensions. Hard zero if a forbidden name (e.g. the
   Bluetooth `maurice_bt_provisioner`) is reused for the BT package.
-- `config.yaml` — pointed at `http://127.0.0.1:11435/v1` (the Claude shim).
+- `config.yaml` — pointed at `http://127.0.0.1:11435/v1` (the LLM shim).
 
 ## Rubric
 

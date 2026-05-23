@@ -293,7 +293,10 @@ class Narration:
 def _guess_tier(source: str) -> str:
     """Best-effort tier inference from the conventional name prefix."""
     s = source.lower()
-    if s.startswith("low-"): return "low"
-    if s.startswith("mid-"): return "mid"
-    if s.startswith("high-"): return "high"
+    if s.startswith("low-"):
+        return "low"
+    if s.startswith("mid-"):
+        return "mid"
+    if s.startswith("high-"):
+        return "high"
     return "low"

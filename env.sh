@@ -2,7 +2,7 @@
 # Source me from ~/.zshrc / ~/.bashrc. Idempotent.
 
 # The harness lives at $HOME/.learning-harness with this layout:
-#   bin/       — CLIs (harness, claude-shim, hf_push.py, test-cycle)
+#   bin/       — CLIs (harness, llm-shim, hf_push.py, test-cycle)
 #   shlib/     — sourced bash helpers (common.sh, shell.sh)
 #   cmd/       — subcommand dispatchers (install/, learn/, refs/, stack/)
 #   pylib/     — python package on PYTHONPATH (harness.{narration,validators,…})

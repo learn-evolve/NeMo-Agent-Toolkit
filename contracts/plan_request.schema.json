@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "contracts/plan_request.schema.json",
   "title": "PlanRequest",
-  "description": "Input to the high-tier planner (Claude). The orchestrator builds this from {goal, initial plan, recent log window} and publishes it as the payload of an EpisodeMessage with kind=plan.request. The planner reads it and emits a PlanResponse.",
+  "description": "Input to the high-tier planner. The orchestrator builds this from {goal, initial plan, recent log window} and publishes it as the payload of an EpisodeMessage with kind=plan.request. The planner reads it and emits a PlanResponse.",
   "type": "object",
   "required": ["exp_id", "goal", "available_skills", "n_trials"],
   "properties": {

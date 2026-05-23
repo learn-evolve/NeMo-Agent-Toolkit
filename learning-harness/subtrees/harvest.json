@@ -1,7 +1,7 @@
 {
   "version": 1,
   "tree_id": "subtree/harvest/v1",
-  "description": "Every 15 min: data-harvester extracts YOLO crops + grasp samples from finalized .hf_verified trial dirs (before the janitor prunes them); vlm-labeler drains the YOLO queue through Claude Haiku 4.5 vision and promotes labeled samples into the YOLO training format. Both skills are idempotent so missing a tick is fine. Wrapped in a long-running retry — the loop ticks forever alongside ingest-daemon, trial-loop, and janitor.",
+  "description": "Every 15 min: data-harvester extracts YOLO crops + grasp samples from finalized .hf_verified trial dirs (before the janitor prunes them); vlm-labeler drains the YOLO queue through the LLM vision backend and promotes labeled samples into the YOLO training format. Both skills are idempotent so missing a tick is fine. Wrapped in a long-running retry — the loop ticks forever alongside ingest-daemon, trial-loop, and janitor.",
   "root": {
     "type": "retry",
     "name": "harvest-retry",

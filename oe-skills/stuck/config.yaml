@@ -1,6 +1,5 @@
 # config.yaml — `harness oe stuck` debug-plan project.
-# The LLM is driven by the local Claude CLI shim, which exposes Read,
-# Bash, WebSearch, WebFetch and friends to each invocation.
+# The LLM is driven by the local LLM-compatible shim.
 
 max_iterations: 10                # default; overridden by `harness oe stuck --cycles N`
 checkpoint_interval: 5
@@ -15,15 +14,15 @@ early_stopping_metric: "combined_score"
 convergence_threshold: 0.01
 
 llm:
-  api_base: "http://127.0.0.1:11435/v1"
-  api_key: "claude-cli-shim"
+  api_base: "${HARNESS_OE_API_BASE}"
+  api_key: "llm-shim"
 
   models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   evaluator_models:
-    - name: "claude-sonnet-4-6"
+    - name: "${HARNESS_OE_MODEL}"
       weight: 1.0
 
   temperature: 0.6
@@ -39,20 +38,21 @@ prompt:
     The robot has hit the same failure repeatedly and the operator has run
     `harness oe stuck` to ask you to plan a way out.
 
-    You have the standard Claude Code tools available: Read, Bash (read-only
-    by convention here — do NOT mutate the live system), WebSearch, WebFetch.
+    You are running through the local LLM-compatible shim. Treat the
+    pre-gathered context files as the source of truth and do NOT mutate the
+    live system.
 
     Mandatory workflow each iteration:
 
-      1. Read ~/.learning-harness/oe-skills/stuck/context/manifest.json
+      1. Use ~/.learning-harness/oe-skills/stuck/context/manifest.json
          to learn what the gatherer collected.
-      2. Read recent_failures.md and already_tried.md in the same dir.
-      3. Skim 1–2 of the per-trial sidecars under context/trials/<id>/
+      2. Use recent_failures.md and already_tried.md in the same dir.
+      3. Use 1–2 of the per-trial sidecars under context/trials/<id>/
          (log.jsonl, narration.jsonl) for the *most* recent failure.
       4. If the failure looks like a known library issue (ROS 2,
-         BehaviorTree.CPP, MoveIt, Nav2, OpenCV, PyTorch), run WebSearch
-         on the exact error string in quotes. WebFetch the top GitHub
-         issue or upstream docs.
+         BehaviorTree.CPP, MoveIt, Nav2, OpenCV, PyTorch), include the exact
+         search query or URL that a human should check. Do not invent web
+         citations.
       5. Rewrite the document so each `_TBD_` is replaced by a *specific*
          answer that references real on-disk artifacts or external URLs.
          Do not repeat anything from already_tried.md — propose

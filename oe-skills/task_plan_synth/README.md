@@ -17,11 +17,11 @@ harness oe run task_plan_synth --iterations 2
 
 ## Layout
 
-- `initial_program.md` — seed plan template (Claude rewrites each iteration)
+- `initial_program.md` — seed plan template (the model rewrites each iteration)
 - `evaluator.py` — `evaluate(path) -> dict[str, float]`; `combined_score`
   is the mean of the rubric dims (sections, tokens, length, resolved
   prompt presence, step count, fenced blocks)
-- `config.yaml` — points at `http://127.0.0.1:11435/v1` (the Claude shim);
+- `config.yaml` — points at `http://127.0.0.1:11435/v1` (the LLM shim);
   low max_iterations because we want fast-to-execute, not perfect.
 - `context/` — per-invocation inputs dropped by `plan_synth`:
   - `refined_prompt.json`

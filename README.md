@@ -1,8 +1,8 @@
 # learning-harness
 
-Reproducible bootstrap for the three CLI tools used on this account:
+Reproducible bootstrap for the robot learning stack and the local CLI tools it needs:
 
-- **claude** — `~/.claude` — Anthropic's Claude Code CLI
+- **codex** — `~/.codex` — Codex CLI and local skill/agent discovery
 - **openclaw** — `~/.openclaw` — Openclaw agent runtime (gateway, plugins, discord bridge)
 
 ## Quick start (one-time setup)
@@ -41,7 +41,7 @@ uv run python skill.py          # run a script inside the env
 
 `pylib/harness/` is intentionally NOT installed as a package — it lives on
 `PYTHONPATH` via `env.sh`, per the layout convention in this repo's
-`CLAUDE.md`.
+`AGENTS.md`.
 
 ## Architecture — three tiers
 
@@ -69,7 +69,7 @@ MID  — long-running agent daemons (~/agents/{mid-corrector,mid-skill-tester})
   mid-corrector  : Haiku 2 Hz PlanAmend proposer on obs.proprio / evt.log
   mid-skill-tester: trial executor; walks plan JSONs, emits trial lifecycle
 
-HIGH — Cloud Claude, NOT in CONTINUOUS_SERVICES (~/agents/high-*)
+HIGH — on-demand LLM agents, NOT in CONTINUOUS_SERVICES (~/agents/high-*)
   spawned by low-ingest on triggers from contracts/routes.yaml
   high-planner       : experiment start / 3× ctl.plan.rejected / manual replan
   high-postmortem    : every ctl.trial.stop → summary + proposal + diff
@@ -77,11 +77,9 @@ HIGH — Cloud Claude, NOT in CONTINUOUS_SERVICES (~/agents/high-*)
                        OR new skill under ~/skills/<name>/
 ```
 
-The BT planner **never** calls a blocking `pick_block` / `arm_move_to_xyz`
-skill in production. The legacy subtrees that did are quarantined under
-`learning-harness/subtrees/_legacy/`. The canonical trial subtree
-(`subtrees/trial-loop.json`) just emits `ctl.task.set` and `bus_wait`s
-on `ctl.task.complete`.
+The BT planner keeps blocking robot work out of the root tree. The canonical
+trial subtree (`subtrees/trial-loop.json`) delegates the real per-attempt work
+to `subtrees/per_attempt_v2.json` and communicates over Redis events.
 
 ## Run the autonomous loop end-to-end
 
@@ -98,8 +96,8 @@ harness up goal_router         # one continuous service
 harness up --no-continuous     # skip the planner tier
 harness down continuous        # stop the planner tier
 
-# Claude CLI shim (OpenAI-compatible front for the `claude` CLI; no API key):
-harness claude-shim status     # if "down", → `harness claude-shim up`
+# Codex CLI shim (OpenAI/Anthropic-compatible HTTP front for `codex`):
+harness llm-shim status     # if "down", → `harness llm-shim up`
 
 # 3-tier orchestrator (low-ingest):
 harness learn start            # idempotent; reports `up pid=<N>` if already running
@@ -145,7 +143,7 @@ redis-cli publish ctl.agent.high-skill-author.invoke '{
 The author parses the live inventory of available primitives
 (`~/skills/*/SKILL.md`, `~/agents/*/AGENT.md`, `~/innate-os/skills/*.py`
 docstrings) plus the most recent trial dir + harness logs in
-`runs/_logs/`, then calls Claude via the local shim. Output is written
+`runs/_logs/`, then calls Codex via the local shim. Output is written
 under enforcement of these guard-rails (each violation emits
 `evt.log skill.authored.failed` and writes nothing):
 
@@ -154,8 +152,7 @@ under enforcement of these guard-rails (each violation emits
   human decision; nothing is auto-applied.
 - `<name>` must match `[a-z][a-z0-9_-]{2,47}`.
 - Canonical names (`root`, `smoke-root`, `observe-once`, `trial-loop`,
-  `janitor`, `harvest`, `per_attempt`, `per_attempt_v2`,
-  `per_attempt_v3`, `pick_and_place_loop`) cannot be overwritten.
+  `janitor`, `harvest`, `per_attempt_v2`) cannot be overwritten.
 - BT JSONs are schema-validated against `contracts/bt.schema.json`
   before write.
 - New skills must use a fresh `~/skills/<name>/`. Revisions go to
@@ -165,10 +162,9 @@ under enforcement of these guard-rails (each violation emits
 ### 4. Validate end-to-end
 
 ```sh
-# All three should print "validate-tree: OK":
+# Both should print "validate-tree: OK":
 harness bt validate ~/.learning-harness/learning-harness/root.json
 harness bt validate ~/.learning-harness/learning-harness/subtrees/trial-loop.json
-harness bt validate ~/.learning-harness/learning-harness/subtrees/pick_and_place_loop.json
 
 # Smoke-test every skill + agent (docstrings, import, --help, narration import, optional redis-serve smoke):
 harness test-cycle
@@ -185,7 +181,7 @@ redis-cli psubscribe 'evt.attempt.*' 'skill.authored*' 'ctl.trial.*'
 
 ```sh
 harness learn stop
-harness claude-shim down
+harness llm-shim down
 # Kill any spawned ros2 launch / harness-managed subprocesses:
 pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
 ```
@@ -211,21 +207,21 @@ pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"
 
 ```
 .learning-harness/                       # pure infrastructure; no skill/agent code
-  CLAUDE.md, README.md, INTERFACING.md, LOOP.md, RECOMMENDATIONS.md
+  AGENTS.md, README.md, INTERFACING.md, LOOP.md, RECOMMENDATIONS.md
   setup.sh, env.sh, .env*
   pyproject.toml, uv.lock, .python-version  # uv-managed python env for ~/skills + ~/agents
 
   bin/                                   # CLIs
     harness                              # main entry (thin dispatcher)
-    claude-shim, hf_push.py, test-cycle
+    llm-shim, hf_push.py, test-cycle
 
   shlib/                                 # sourced bash helpers
     common.sh, shell.sh
 
   cmd/                                   # subcommand dispatchers
-    install/{claude,openclaw}.sh
+    install/{codex,openclaw}.sh
     refs/{refs,mounts,link}.sh
-    stack/{up,redis,foxglove,detect,claude_shim}.sh
+    stack/{up,redis,foxglove,detect,llm_shim}.sh
     learn/                               # 3-tier surface → ~/skills + ~/agents
       learn.sh, reset.sh, observe.sh, plan.sh, exp.sh, episode.sh,
       bt.sh, hf.sh, oe.sh
@@ -316,7 +312,7 @@ To keep refs fresh automatically, add a cron entry or systemd timer (not install
 ```sh
 harness status              # what's installed, versions, link state
 harness setup               # full bootstrap (idempotent)
-harness install <tool>      # install one tool: claude | openclaw
+harness install <tool>      # install one tool: codex | openclaw
 harness link [--dry-run]    # (re)link shared assets
 harness shell               # add source line to ~/.zshrc and ~/.bashrc
 harness doctor              # sanity checks; non-zero exit on problems
@@ -328,7 +324,7 @@ Each installer respects env vars so you can point at a private mirror or pinned 
 
 | Tool     | Env var                          | Default                                                |
 | -------- | -------------------------------- | ------------------------------------------------------ |
-| claude   | `HARNESS_CLAUDE_INSTALL_CMD`     | `npm install -g @anthropic-ai/claude-code`             |
+| codex    | `HARNESS_CODEX_INSTALL_CMD`      | `npm install -g @openai/codex`                         |
 | openclaw | `HARNESS_OPENCLAW_INSTALL_CMD`   | `npm install -g openclaw`                              |
 
 You can also set `HARNESS_NPM_PREFIX` to install into a vendored prefix (e.g. `~/.openclaw/tools/node-v22.22.0`).

@@ -48,13 +48,14 @@ background thread retries the Redis connection every 5s.
 from __future__ import annotations
 
 import json
+import logging as _stdlib_logging
 import os
 import sys
 import threading
 import time
 import traceback
 from functools import wraps
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, TypeVar
 
 _REDIS_URL = os.environ.get(
     "HARNESS_REDIS_URL", os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
@@ -188,7 +189,6 @@ def get_logger(agent: str) -> BusLogger:
 #
 # Idempotent. Records of level WARNING or higher are emitted; everything else
 # is dropped (use the explicit BusLogger.info for routine status).
-import logging as _stdlib_logging
 
 
 class _StdlibBridge(_stdlib_logging.Handler):

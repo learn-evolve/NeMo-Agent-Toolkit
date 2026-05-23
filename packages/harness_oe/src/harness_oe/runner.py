@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +65,14 @@ def list_projects(project_root: Path = PROJECT_ROOT) -> list[str]:
     return projects
 
 
+def _project_dir(project: str) -> Path:
+    harness_root = Path(os.environ.get("HARNESS_ROOT", REPO_ROOT))
+    local = harness_root / "oe" / project
+    if (local / "config.yaml").exists() or (local / "initial_program.md").exists():
+        return local
+    return PROJECT_ROOT / project
+
+
 def run_project(
     project: str,
     *,
@@ -82,7 +91,7 @@ def run_project(
     if iterations < 0:
         raise ValueError("iterations must be >= 0")
 
-    project_dir = PROJECT_ROOT / project
+    project_dir = _project_dir(project)
     config_path = project_dir / "config.yaml"
     program_path = project_dir / "initial_program.md"
     evaluator_path = project_dir / "evaluator.py"
@@ -114,6 +123,13 @@ def run_project(
         metrics=metrics,
     )
     (run_dir / "result.json").write_text(json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    best_dir = run_dir / "best"
+    best_dir.mkdir(exist_ok=True)
+    (best_dir / "best_program.md").write_text(program_path.read_text(encoding="utf-8"), encoding="utf-8")
+    (best_dir / "best_program_info.json").write_text(
+        json.dumps({"metrics": metrics, "status": result.status}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     return result
 
 

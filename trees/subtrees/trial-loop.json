@@ -15,6 +15,7 @@
                     "name": "trial-start",
                     "channel": "ctl.trial.start",
                     "payload": {
+                        "trial_id": "bt-pick-all-blocks-live-2",
                         "exp_id": "bt-default",
                         "skill": "per_attempt",
                         "skill_version": "subtree/per_attempt/v2",
@@ -55,6 +56,8 @@
                     "name": "trial-stop",
                     "channel": "ctl.trial.stop",
                     "payload": {
+                        "trial_id": "bt-pick-all-blocks-live-2",
+                        "exp_id": "bt-default",
                         "source": "trial-loop",
                         "outcome": "success",
                         "reason": "per_attempt_cycle_capped_or_operator_exit"
@@ -81,6 +84,8 @@
                     "name": "trial-result",
                     "channel": "ctl.trial.result",
                     "payload": {
+                        "trial_id": "bt-pick-all-blocks-live-2",
+                        "exp_id": "bt-default",
                         "source": "trial-loop",
                         "outcome": "success",
                         "reason": "trial_closed_postmortem_observed_or_timed_out"

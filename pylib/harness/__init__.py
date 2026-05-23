@@ -8,6 +8,6 @@ surface alive while those skills are migrated.
 
 from __future__ import annotations
 
-from . import bt_compile, lessons, skill_eval, validators
+from . import bt_compile, inventory, lessons, skill_eval, validators
 
-__all__ = ["bt_compile", "lessons", "narration", "skill_eval", "validators"]
+__all__ = ["bt_compile", "inventory", "lessons", "narration", "skill_eval", "validators"]

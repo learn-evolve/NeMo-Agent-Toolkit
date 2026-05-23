@@ -1,0 +1,267 @@
+[
+  {
+    "kind": "skill",
+    "name": "_skill_eval",
+    "path": "/home/jetson1/skills/_skill_eval"
+  },
+  {
+    "kind": "skill",
+    "name": "arg_probe",
+    "path": "/home/jetson1/skills/arg_probe"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_goto_preset",
+    "path": "/home/jetson1/skills/arm_goto_preset"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_health",
+    "path": "/home/jetson1/skills/arm_health"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_move_to_xyz",
+    "path": "/home/jetson1/skills/arm_move_to_xyz"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_mux",
+    "path": "/home/jetson1/skills/arm_mux"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_safety_baseline",
+    "path": "/home/jetson1/skills/arm_safety_baseline"
+  },
+  {
+    "kind": "skill",
+    "name": "bag-recorder",
+    "path": "/home/jetson1/skills/bag-recorder"
+  },
+  {
+    "kind": "skill",
+    "name": "base_explore",
+    "path": "/home/jetson1/skills/base_explore"
+  },
+  {
+    "kind": "skill",
+    "name": "behavior-tree-runner",
+    "path": "/home/jetson1/skills/behavior-tree-runner"
+  },
+  {
+    "kind": "skill",
+    "name": "block-pick-worker",
+    "path": "/home/jetson1/skills/block-pick-worker"
+  },
+  {
+    "kind": "skill",
+    "name": "boot_announce",
+    "path": "/home/jetson1/skills/boot_announce"
+  },
+  {
+    "kind": "skill",
+    "name": "bt-author",
+    "path": "/home/jetson1/skills/bt-author"
+  },
+  {
+    "kind": "skill",
+    "name": "bt_refine_bridge",
+    "path": "/home/jetson1/skills/bt_refine_bridge"
+  },
+  {
+    "kind": "skill",
+    "name": "come_here",
+    "path": "/home/jetson1/skills/come_here"
+  },
+  {
+    "kind": "skill",
+    "name": "data-harvester",
+    "path": "/home/jetson1/skills/data-harvester"
+  },
+  {
+    "kind": "skill",
+    "name": "episode-close",
+    "path": "/home/jetson1/skills/episode-close"
+  },
+  {
+    "kind": "skill",
+    "name": "find_target",
+    "path": "/home/jetson1/skills/find_target"
+  },
+  {
+    "kind": "skill",
+    "name": "follow_me",
+    "path": "/home/jetson1/skills/follow_me"
+  },
+  {
+    "kind": "skill",
+    "name": "goal_router",
+    "path": "/home/jetson1/skills/goal_router"
+  },
+  {
+    "kind": "skill",
+    "name": "inspect_scene",
+    "path": "/home/jetson1/skills/inspect_scene"
+  },
+  {
+    "kind": "skill",
+    "name": "launch_arm_stack",
+    "path": "/home/jetson1/skills/launch_arm_stack"
+  },
+  {
+    "kind": "skill",
+    "name": "log-stream",
+    "path": "/home/jetson1/skills/log-stream"
+  },
+  {
+    "kind": "skill",
+    "name": "look_around_inspector",
+    "path": "/home/jetson1/skills/look_around_inspector"
+  },
+  {
+    "kind": "skill",
+    "name": "low-executor",
+    "path": "/home/jetson1/skills/low-executor"
+  },
+  {
+    "kind": "skill",
+    "name": "low-ingest",
+    "path": "/home/jetson1/skills/low-ingest"
+  },
+  {
+    "kind": "skill",
+    "name": "narrator",
+    "path": "/home/jetson1/skills/narrator"
+  },
+  {
+    "kind": "skill",
+    "name": "observe",
+    "path": "/home/jetson1/skills/observe"
+  },
+  {
+    "kind": "skill",
+    "name": "online-planner",
+    "path": "/home/jetson1/skills/online-planner"
+  },
+  {
+    "kind": "skill",
+    "name": "pick-all-blocks",
+    "path": "/home/jetson1/skills/pick-all-blocks"
+  },
+  {
+    "kind": "skill",
+    "name": "pick_block",
+    "path": "/home/jetson1/skills/pick_block"
+  },
+  {
+    "kind": "skill",
+    "name": "plan_synth",
+    "path": "/home/jetson1/skills/plan_synth"
+  },
+  {
+    "kind": "skill",
+    "name": "preset_executor",
+    "path": "/home/jetson1/skills/preset_executor"
+  },
+  {
+    "kind": "skill",
+    "name": "print_target",
+    "path": "/home/jetson1/skills/print_target"
+  },
+  {
+    "kind": "skill",
+    "name": "prompt_refine",
+    "path": "/home/jetson1/skills/prompt_refine"
+  },
+  {
+    "kind": "skill",
+    "name": "reset",
+    "path": "/home/jetson1/skills/reset"
+  },
+  {
+    "kind": "skill",
+    "name": "scene_critic",
+    "path": "/home/jetson1/skills/scene_critic"
+  },
+  {
+    "kind": "skill",
+    "name": "stuck_recovery",
+    "path": "/home/jetson1/skills/stuck_recovery"
+  },
+  {
+    "kind": "skill",
+    "name": "sysmon",
+    "path": "/home/jetson1/skills/sysmon"
+  },
+  {
+    "kind": "skill",
+    "name": "systems_check",
+    "path": "/home/jetson1/skills/systems_check"
+  },
+  {
+    "kind": "skill",
+    "name": "task_supervisor",
+    "path": "/home/jetson1/skills/task_supervisor"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm-labeler",
+    "path": "/home/jetson1/skills/vlm-labeler"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm_depth_guide",
+    "path": "/home/jetson1/skills/vlm_depth_guide"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm_detection_critic",
+    "path": "/home/jetson1/skills/vlm_detection_critic"
+  },
+  {
+    "kind": "skill",
+    "name": "voice_router",
+    "path": "/home/jetson1/skills/voice_router"
+  },
+  {
+    "kind": "skill",
+    "name": "watch_human_demo",
+    "path": "/home/jetson1/skills/watch_human_demo"
+  },
+  {
+    "kind": "agent",
+    "name": "high-planner",
+    "path": "/home/jetson1/agents/high-planner"
+  },
+  {
+    "kind": "agent",
+    "name": "high-postmortem",
+    "path": "/home/jetson1/agents/high-postmortem"
+  },
+  {
+    "kind": "agent",
+    "name": "high-skill-author",
+    "path": "/home/jetson1/agents/high-skill-author"
+  },
+  {
+    "kind": "agent",
+    "name": "mid-corrector",
+    "path": "/home/jetson1/agents/mid-corrector"
+  },
+  {
+    "kind": "agent",
+    "name": "mid-skill-tester",
+    "path": "/home/jetson1/agents/mid-skill-tester"
+  },
+  {
+    "kind": "agent",
+    "name": "mid-watchdog",
+    "path": "/home/jetson1/agents/mid-watchdog"
+  },
+  {
+    "kind": "agent",
+    "name": "narrator",
+    "path": "/home/jetson1/agents/narrator"
+  }
+]

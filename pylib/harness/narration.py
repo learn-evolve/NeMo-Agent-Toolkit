@@ -53,6 +53,22 @@ class Narration:
         )
         return ok, reason
 
+    def bind(
+        self,
+        *,
+        trial_id: str | None = None,
+        exp_id: str | None = None,
+        trace_id: str | None = None,
+        **_: Any,
+    ) -> "Narration":
+        return Narration(
+            self.agent,
+            trial_id=trial_id if trial_id is not None else self.trial_id,
+            exp_id=exp_id if exp_id is not None else self.exp_id,
+            trace_id=trace_id if trace_id is not None else self.trace_id,
+            redis_url=self._redis_url,
+        )
+
     def start(self, text: str, **data: Any) -> None:
         self._publish("narration.start", "info", text, data)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import glob
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -147,7 +147,7 @@ def lessons_record_from_run(
 ) -> dict[str, Any]:
     return {
         "trial_id": f"skill_eval:{skill}:{ts}",
-        "ts": ts or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "ts": ts or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "outcome": str(outcome).upper(),
         "failure_mode": failure_mode,
         "score": score,

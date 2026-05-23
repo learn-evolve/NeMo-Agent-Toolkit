@@ -85,6 +85,7 @@ BASE_SERVICES: tuple[ServiceSpec, ...] = (
             ("HARNESS_MID_MAX_TOKENS", "8192"),
         ),
     ),
+    ServiceSpec("mid-watchdog", ("{python}", "{home}/agents/mid-watchdog/agent.py", "serve")),
     ServiceSpec("mid-skill-tester", ("{python}", "{home}/agents/mid-skill-tester/agent.py", "serve")),
     ServiceSpec(
         "high-planner",
@@ -129,6 +130,14 @@ BASE_SERVICES: tuple[ServiceSpec, ...] = (
             ("HARNESS_BT_RESPONDER_SHIM_URL", "http://127.0.0.1:11438/v1/chat/completions"),
             ("HARNESS_BT_RESPONDER_MODEL", "sonnet"),
             ("HARNESS_BT_RESPONDER_MAX_TOKENS", "8192"),
+        ),
+    ),
+    ServiceSpec(
+        "bt-refine-bridge",
+        ("{python}", "{skills_root}/bt_refine_bridge/skill.py", "serve"),
+        env=(
+            ("BT_REFINE_BRIDGE_MODEL", "sonnet"),
+            ("BT_REFINE_BRIDGE_TIMEOUT_S", "120.0"),
         ),
     ),
 )
@@ -181,6 +190,7 @@ def start_services(
                 "HARNESS_REASONING_BASE_URL": os.environ.get("HARNESS_REASONING_BASE_URL", "http://127.0.0.1:11435"),
                 "HARNESS_REASONING_MODEL": os.environ.get("HARNESS_REASONING_MODEL", "gpt-5.5-fast"),
                 "HARNESS_VLM_MODEL": os.environ.get("HARNESS_VLM_MODEL", "gpt-5.5-fast"),
+                "HARNESS_BAG_RECORD": os.environ.get("HARNESS_BAG_RECORD", "0"),
                 "VLM_SHIM_URL": os.environ.get("VLM_SHIM_URL", "http://127.0.0.1:11435/v1/chat/completions"),
                 "VLM_SHIM_MODEL": os.environ.get("VLM_SHIM_MODEL", "gpt-5.5-fast"),
                 "VLM_CRITIC_MODEL": os.environ.get("VLM_CRITIC_MODEL", "gpt-5.5-fast"),

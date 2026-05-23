@@ -146,8 +146,9 @@ else:
     @oe_grp.command("run")
     @click.argument("project")
     @click.option("--iterations", default=5, show_default=True)
+    @click.option("--no-shim", is_flag=True, help="Accepted for compatibility; local OE is deterministic.")
     @click.option("--json", "as_json", is_flag=True, help="Emit the result artifact as JSON.")
-    def oe_run_cmd(project: str, iterations: int, as_json: bool) -> None:
+    def oe_run_cmd(project: str, iterations: int, no_shim: bool, as_json: bool) -> None:
         """Run OE on packages/harness_oe/src/harness_oe/projects/<project>/."""
         import json as _json
 
@@ -238,6 +239,54 @@ else:
         if not report.exists():
             raise click.ClickException(f"report not found: {report}")
         click.echo(report.read_text(encoding="utf-8", errors="replace"))
+
+    @cli.group("evaluate")
+    def evaluate_grp() -> None:
+        """Record lightweight live-evaluation checkpoints for BT trials."""
+
+    def _publish_eval_event(event: str, payload: dict) -> None:
+        import json as _json
+        import os
+        import time
+
+        payload = {"ts": time.time(), **payload}
+        out_dir = REPO_ROOT / "state" / "eval"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with (out_dir / "events.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(_json.dumps({"event": event, **payload}, separators=(",", ":")) + "\n")
+        try:
+            import redis  # type: ignore
+
+            r = redis.Redis.from_url(
+                os.environ.get("HARNESS_REDIS_URL", "redis://127.0.0.1:6379/0"),
+                decode_responses=True,
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+            )
+            r.publish("evt.log", _json.dumps({
+                "ts": payload["ts"],
+                "tier": "low",
+                "agent": "harness-evaluate",
+                "event": event,
+                "level": "info",
+                "data": payload,
+            }, separators=(",", ":")))
+        except Exception:
+            pass
+
+    @evaluate_grp.command("capture")
+    @click.option("--stage", required=True)
+    @click.option("--step", required=True)
+    def evaluate_capture_cmd(stage: str, step: str) -> None:
+        """Capture a stage marker for the active BT attempt."""
+        _publish_eval_event("evaluate.capture", {"stage": stage, "step": step})
+        click.echo(f"captured {stage}/{step}")
+
+    @evaluate_grp.command("finalize")
+    def evaluate_finalize_cmd() -> None:
+        """Finalize the lightweight live-evaluation manifest."""
+        _publish_eval_event("evaluate.finalize", {"status": "ok"})
+        click.echo("evaluation finalized")
 
     @cli.group("registry")
     def registry_grp() -> None:

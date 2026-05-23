@@ -36,6 +36,10 @@ routes:
     - log-stream
     - on-streak: { count: 5, target: high-skill-author }   # production: 5× streak on same skill
 
+  "evt.attempt.timeout":
+    - log-stream
+    - mid-corrector:buffer
+
   "evt.attempt.success":
     - log-stream
 

@@ -33,7 +33,7 @@
                     "--step",
                     "attempt_start"
                 ],
-                "timeout_s": 10.0
+                "timeout_s": 120.0
             },
             {
                 "type": "bus_emit",
@@ -57,7 +57,7 @@
                     "--duration-s",
                     "20"
                 ],
-                "timeout_s": 5.0
+                "timeout_s": 120.0
             },
             {
                 "type": "parallel",
@@ -126,7 +126,7 @@
                     "--step",
                     "after_plan_synth"
                 ],
-                "timeout_s": 10.0
+                "timeout_s": 120.0
             },
             {
                 "type": "bus_emit",
@@ -139,6 +139,24 @@
                 }
             },
             {
+                "type": "skill",
+                "name": "execute-pick-all-blocks",
+                "skill": "pick-all-blocks",
+                "args": [
+                    "--colors",
+                    "yellow,red,blue,green,orange",
+                    "--max-picks",
+                    "12",
+                    "--crate-x",
+                    "0.20",
+                    "--crate-y",
+                    "-0.25",
+                    "--crate-z",
+                    "0.20"
+                ],
+                "timeout_s": 600.0
+            },
+            {
                 "type": "selector",
                 "name": "execute-or-timeout",
                 "children": [
@@ -149,8 +167,26 @@
                         "timeout_ticks": 1500
                     },
                     {
-                        "type": "always_success",
-                        "name": "execute-timeout-fallback"
+                        "type": "sequence",
+                        "name": "execute-timeout-checkpoint",
+                        "children": [
+                            {
+                                "type": "bus_emit",
+                                "name": "evt.attempt.timeout.execute",
+                                "channel": "evt.attempt.timeout",
+                                "payload": {
+                                    "source": "per_attempt_v2",
+                                    "skill": "per_attempt",
+                                    "stage": "execute",
+                                    "reason": "wait_task_complete_timeout",
+                                    "timeout_ticks": 1500
+                                }
+                            },
+                            {
+                                "type": "always_success",
+                                "name": "execute-timeout-fallback"
+                            }
+                        ]
                     }
                 ]
             },
@@ -164,7 +200,7 @@
                     "--timeout",
                     "5.0"
                 ],
-                "timeout_s": 20.0
+                "timeout_s": 120.0
             },
             {
                 "type": "skill",
@@ -178,7 +214,7 @@
                     "--step",
                     "after_inspect_scene"
                 ],
-                "timeout_s": 10.0
+                "timeout_s": 120.0
             },
             {
                 "type": "skill",
@@ -188,7 +224,7 @@
                     "evaluate",
                     "finalize"
                 ],
-                "timeout_s": 10.0
+                "timeout_s": 120.0
             },
             {
                 "type": "bus_emit",

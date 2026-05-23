@@ -20,11 +20,8 @@
         }
       },
       {
-        "type": "skill",
-        "name": "boot-announce",
-        "skill": "boot_announce",
-        "args": [],
-        "timeout_s": 30.0
+        "type": "always_success",
+        "name": "boot-announce-skipped-live-run"
       },
       {
         "type": "subtree",

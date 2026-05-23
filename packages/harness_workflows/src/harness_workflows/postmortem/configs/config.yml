@@ -1,0 +1,33 @@
+# Postmortem workflow — parallel analyzers + aggregator.
+#
+# Sequential[Parallel[analyzers], aggregator] per the
+# `examples/control_flow/parallel_executor` template.
+#
+# Phase 2 swaps stub leaves for real LLM-backed analyzers.
+
+functions:
+  trajectory_analyzer:    { _type: trajectory_analyzer }
+  failure_classifier:     { _type: failure_classifier }
+  skill_proposer:         { _type: skill_proposer }
+  narrator_recap:         { _type: narrator_recap }
+  postmortem_aggregator:  { _type: postmortem_aggregator }
+
+  postmortem_parallel:
+    _type: parallel_executor
+    tool_list:
+      - trajectory_analyzer
+      - failure_classifier
+      - skill_proposer
+      - narrator_recap
+    return_error_on_exception: true
+    detailed_logs: true
+    description: "Run trajectory, classifier, proposer and narrator analyzers in parallel."
+
+workflow:
+  _type: sequential_executor
+  tool_list:
+    - postmortem_parallel
+    - postmortem_aggregator
+  raise_type_incompatibility: false
+  return_error_on_exception: false
+  description: "Postmortem: parallel analyzers then aggregator."

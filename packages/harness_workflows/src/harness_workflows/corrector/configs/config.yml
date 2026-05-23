@@ -1,0 +1,10 @@
+# Corrector — currently a stub leaf. Phase 3 wires this as a
+# `reasoning_agent` subagent of experiment_rewriter.
+
+functions:
+  corrector_stub: { _type: corrector_stub }
+
+workflow:
+  _type: sequential_executor
+  tool_list: [corrector_stub]
+  raise_type_incompatibility: false

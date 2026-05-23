@@ -8,7 +8,27 @@ wrapper over a from-scratch implementation.
 
 All NAT paths below are relative to the upstream checkout at
 `/tmp/nemo-agent-toolkit/`. NAT installs into our `dev` extra as
-`nvidia-nat[langchain,profiler,phoenix,eval,atif,mcp]`.
+`nvidia-nat[langchain,profiler,phoenix,eval,atif]` plus the
+`nvidia-nat-mcp`, `nvidia-nat-a2a`, and `nvidia-nat-opentelemetry`
+sibling packages. **LangGraph 1.0.5+ is pulled transitively via
+`nvidia-nat-langchain`** — every agent under
+`packages/nvidia_nat_langchain/src/nat/plugins/langchain/agent/` is a
+compiled `langgraph.StateGraph` under the hood, and our `planner` /
+`postmortem` / `experiment_rewriter` workflows reuse those agents
+verbatim instead of building bespoke state machines.
+
+## 0. Mixture-of-Agents with Codex as the VLM
+
+The **planner workflow** is shaped like NAT's classical
+Mixture-of-Agents but corrected for vision: the first proposer is
+**Codex acting as the VLM**, the second is a fast nano LLM, the third
+is a slower reasoning LLM. They all run concurrently under
+`parallel_executor`; a `chat_completion`-style aggregator fuses the
+three blocks into a single `PlanResponse`. See
+[`packages/harness_workflows/planner/configs/config.yml`](../../../packages/harness_workflows/planner/configs/config.yml)
+and `planner/register.py` for the wiring. The Codex proposer shells
+out to `codex --yolo -p "...goal..."` and treats stdout as the scene
+description + skill chain proposal.
 
 ## 1. Function registration + workflow assembly
 
@@ -36,6 +56,50 @@ the workflow YAML.
 | `parallel_executor` | The **postmortem** workflow — fan out per-leaf analyzers, gather results. |
 | `router_agent` | The **experiment-rewriter** trigger router — pick which OE project to run given the trigger payload (`evt.attempt.failure` vs `evt.skill.gap` vs operator interrupt). |
 | `reasoning_agent` | The **live_replanner** decision step — small reasoning LLM proposes an in-flight `ctl.plan.amend` patch. |
+
+### Mixture-of-Agents shape (planner workflow)
+
+```yaml
+functions:
+  codex_vlm_proposer:     { _type: codex_vlm_proposer }     # codex --yolo subprocess
+  nano_llm_proposer:      { _type: nano_llm_proposer }      # via LOW shim
+  reasoning_llm_proposer: { _type: reasoning_llm_proposer } # via HIGH shim
+  plan_aggregator:        { _type: plan_aggregator }
+  planner_parallel:
+    _type: parallel_executor
+    tool_list: [codex_vlm_proposer, nano_llm_proposer, reasoning_llm_proposer]
+    return_error_on_exception: true
+workflow:
+  _type: sequential_executor
+  tool_list: [planner_parallel, plan_aggregator]
+```
+
+This is the canonical pattern for "consult N reasoners with different
+strengths and have one of them write the final answer". Reuse it
+verbatim for any future workflow that needs heterogeneous proposers.
+
+### LangGraph state graphs we expose
+
+For workflows that need a state graph the control_flow primitives
+can't express (loops with shared state, branching on a Pydantic
+state field, etc.), build the graph in
+`packages/harness_workflows/<name>/state_graph.py` with
+`langgraph.StateGraph` and wrap it as a NAT function via
+`langgraph_wrapper`:
+
+```yaml
+workflow:
+  _type: langgraph_wrapper
+  dependencies: [packages/harness_workflows/<name>]
+  graph: packages/harness_workflows/<name>/state_graph.py:graph
+```
+
+NAT's LangChain callback bridge auto-mirrors every LLM and tool call
+inside the graph onto `IntermediateStepManager` so our profiler and
+the bridge's `evt.llm.span.*` mirror keep working. Node entry/exit is
+not tracked automatically; if you need that, decorate the node
+callables with `@track_function()` from
+`nat.profiler.decorators.function_tracking`.
 
 **Rule.** Compose workflows from these executors in YAML. Do not write
 a custom state machine in Python unless one of the four genuinely

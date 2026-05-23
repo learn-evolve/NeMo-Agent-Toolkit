@@ -1,5 +1,6 @@
-"""Narrator (port of /home/jetson1/skills/narrator).
+"""Narrator — observation-only J-3SO-voiced commentary on the bus.
 
-Keeps its own Redis pubsub (not via the bridge) for code locality.
-Speaks on /brain/tts; uses the 11436 narrator shim by default.
+Subscribes its own ``ctl.skill.narrator.*`` and emits onto
+``/brain/tts`` (via the brain client). Phase 2 ports the existing
+narrator skill into here.
 """

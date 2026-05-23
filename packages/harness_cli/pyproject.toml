@@ -32,6 +32,7 @@ ingest     = "harness_cli.main:ingest_cmd"
 learn      = "harness_cli.main:learn_cmd"
 oe         = "harness_cli.main:oe_grp"
 skill-eval = "harness_cli.main:skill_eval_cmd"
+health     = "harness_cli.main:health_cmd"
 
 [tool.setuptools.packages.find]
 where = ["src"]

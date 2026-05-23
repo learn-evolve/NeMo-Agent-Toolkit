@@ -1,10 +1,10 @@
-"""BT observation layer.
+"""BT state observer.
 
-Subscribes to evt.attempt.*, evt.log, and (once added) evt.bt.tick /
-evt.bt.leaf.transition. Maintains a current-tree view consumable by
-both the live_replanner and experiment_rewriter workflows.
+Derives a synthetic ``evt.bt.tick`` / ``evt.bt.leaf.transition`` stream
+from the existing ``evt.attempt.*`` events on the bus, so workflows can
+react to BT state without waiting for an additive emit inside
+``/home/jetson1/skills/behavior-tree-runner/``.
 
-The behavior_tree_runner itself lives at /home/jetson1/skills/
-behavior-tree-runner and is out of scope for this rewrite (harness_only).
-This observer is read-only with respect to the runner.
+Phase 3 lands the real implementation. Phase 1b is a stub package
+boundary so importers can rely on ``from harness_core import bt_observer``.
 """

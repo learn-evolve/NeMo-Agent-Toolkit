@@ -1,0 +1,35 @@
+# Experiment rewriter — router_agent dispatches to one of three rewriters.
+#
+# Pattern lifted from examples/control_flow/router_agent. The router
+# LLM reads the trigger payload (a JSON evt.attempt.failure or
+# ctl.trial.stop snapshot) and selects EXACTLY ONE branch.
+#
+# Phase 3 wires:
+#   - trigger_aggregator that debounces and prioritizes triggers
+#   - window_capture that snapshots a 30s slice of the bus to runs/<exp>/windows/
+#   - oe_runner that calls harness_oe.runner.run() for the chosen rewriter
+#   - skill_tester evaluation pass
+#   - harness_registry proposal entry + promotion gate
+
+llms:
+  rewriter_router_llm:
+    _type: openai
+    model_name: gpt-4o-mini                # placeholder; bridge swaps to local shim
+    base_url: http://127.0.0.1:11435/v1
+    api_key: nat-stub
+    temperature: 0.0
+
+functions:
+  tree_rewriter:   { _type: tree_rewriter }
+  skill_rewriter:  { _type: skill_rewriter }
+  prompt_rewriter: { _type: prompt_rewriter }
+
+workflow:
+  _type: router_agent
+  branches:
+    - tree_rewriter
+    - skill_rewriter
+    - prompt_rewriter
+  llm_name: rewriter_router_llm
+  detailed_logs: true
+  description: "Route a trigger payload to exactly one rewriter (tree/skill/prompt)."

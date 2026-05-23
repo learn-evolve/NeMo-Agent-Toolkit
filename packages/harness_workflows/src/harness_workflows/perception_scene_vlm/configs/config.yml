@@ -1,0 +1,10 @@
+functions:
+  perception_scene_vlm:
+    _type: perception_scene_vlm
+
+workflow:
+  _type: sequential_executor
+  tool_list:
+    - perception_scene_vlm
+  description: Inert perception scene VLM workflow.
+  return_error_on_exception: false

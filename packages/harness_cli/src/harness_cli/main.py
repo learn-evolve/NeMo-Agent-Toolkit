@@ -81,3 +81,41 @@ else:
     def skill_eval_cmd(skill_name: str) -> None:
         """Run the per-skill evaluator (_skill_eval) for a single skill."""
         sys.exit(_phase_1c_stub("skill-eval"))
+
+    @cli.command("health")
+    @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of a table.")
+    @click.option("--include", multiple=True, help="Only run these named checks.")
+    @click.option("--exclude", multiple=True, help="Skip these named checks.")
+    def health_cmd(as_json: bool, include: tuple[str, ...], exclude: tuple[str, ...]) -> None:
+        """Run all registered harness_core.health checks and print the result.
+
+        Exit code:
+            0 - overall ok
+            1 - overall warn / skipped (degraded)
+            2 - overall fail / error (down)
+        """
+        import asyncio
+        import json as _json
+
+        from harness_core.health import run_all
+
+        report = asyncio.run(
+            run_all(include=list(include) or None, exclude=list(exclude) or None)
+        )
+        if as_json:
+            click.echo(_json.dumps(report.model_dump(), indent=2, sort_keys=True))
+        else:
+            _colour = {
+                "ok": "green",
+                "warn": "yellow",
+                "fail": "red",
+                "error": "red",
+                "skipped": "blue",
+            }
+            for r in report.checks:
+                tag = click.style(f"{r.status.upper():<7}", fg=_colour.get(r.status, "white"))
+                click.echo(f"  {tag} {r.name:<20} {r.summary} ({r.elapsed_s * 1000:.0f} ms)")
+            overall = click.style(report.overall.upper(), bold=True)
+            click.echo(f"\n  overall: {overall}")
+        exit_code = {"ok": 0, "warn": 1, "skipped": 1, "fail": 2, "error": 2}[report.overall]
+        sys.exit(exit_code)

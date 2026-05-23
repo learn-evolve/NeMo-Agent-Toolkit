@@ -1,8 +1,7 @@
-"""Fast-loop replanner.
+"""Live replanner — fast 500ms-budget single-shot patch emitter.
 
-Subscribes obs.* (coalesced) + evt.bt.* and emits ctl.plan.amend
-patches consumed by /home/jetson1/skills/low-executor.
-
-Hard latency budget: 500 ms per decision. Model: nano-class.
-Never writes to disk. Never spawns subprocesses.
+Wraps a ``tool_calling_agent`` (or any small reasoning agent) in
+``timeout_middleware`` so the workflow always returns within budget.
+Output schema is a ``ctl.plan.amend`` payload validated by
+``contracts/events.yaml#PlanAmend``.
 """

@@ -1,0 +1,43 @@
+# Planner workflow — Mixture-of-Agents with Codex-as-VLM proposer.
+#
+# Flow (NAT control_flow primitives, see
+# docs/source/architecture/nat-primitives.md):
+#
+#   ┌───────────────────────────────┐
+#   │       sequential_executor     │
+#   ├───────────────────────────────┤
+#   │  parallel_executor: proposers │
+#   │    ├── codex_vlm_proposer     │   ← Codex --yolo (vision)
+#   │    ├── nano_llm_proposer      │   ← fast nano LLM via LOW shim
+#   │    └── reasoning_llm_proposer │   ← reasoning LLM via HIGH shim
+#   │                               │
+#   │  plan_aggregator              │   ← chat_completion-style fuser
+#   └───────────────────────────────┘
+#
+# Phase 1b: stub leaf bodies (see register.py). Phase 2 swaps each
+# stub for a real LLM/Codex call.
+
+functions:
+  codex_vlm_proposer:       { _type: codex_vlm_proposer }
+  nano_llm_proposer:        { _type: nano_llm_proposer }
+  reasoning_llm_proposer:   { _type: reasoning_llm_proposer }
+  plan_aggregator:          { _type: plan_aggregator }
+
+  planner_parallel:
+    _type: parallel_executor
+    tool_list:
+      - codex_vlm_proposer
+      - nano_llm_proposer
+      - reasoning_llm_proposer
+    return_error_on_exception: true
+    detailed_logs: true
+    description: "Run three planner proposers in parallel (Codex VLM, nano LLM, reasoning LLM)."
+
+workflow:
+  _type: sequential_executor
+  tool_list:
+    - planner_parallel
+    - plan_aggregator
+  raise_type_incompatibility: false
+  return_error_on_exception: false
+  description: "Mixture-of-Agents planner: parallel proposers + aggregator."

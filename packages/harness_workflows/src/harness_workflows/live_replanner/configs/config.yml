@@ -1,0 +1,22 @@
+# Live replanner — fast 500ms budget.
+#
+# Phase 1b: single-leaf wrap of `live_replanner_stub` (registered in
+# register.py). Phase 3 replaces the workflow with:
+#
+#   workflow:
+#     _type: reasoning_agent
+#     llm_name: fast_nano_llm           # via LOW shim, 256 tokens
+#     augmented_fn: replanner_inner     # tool_calling_agent on emit_amend
+#
+# wrapped in a NAT `timeout_middleware` with `timeout: 0.5` so the
+# workflow always either emits a `ctl.plan.amend` or exits in budget.
+
+functions:
+  live_replanner_stub: { _type: live_replanner_stub }
+
+workflow:
+  _type: sequential_executor
+  tool_list: [live_replanner_stub]
+  raise_type_incompatibility: false
+  return_error_on_exception: false
+  description: "Live replanner stub. Phase 3 swaps for reasoning_agent+timeout."

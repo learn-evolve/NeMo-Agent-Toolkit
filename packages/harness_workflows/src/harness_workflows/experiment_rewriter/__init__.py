@@ -1,12 +1,11 @@
-"""Slow-loop experiment rewriter.
+"""Experiment rewriter — router_agent dispatches to one of three rewriters.
 
-Three triggers feed one workflow with different priorities + budgets:
-    1. Streak: 5x evt.attempt.failure
-    2. Episode close: every ctl.trial.stop
-    3. Operator: ctl.voice.task with experiment intent
+Triggers feed in via the bridge from:
+  - on-streak (5x evt.attempt.failure on the same skill)
+  - ctl.trial.stop
+  - ctl.voice.task=experiment
 
-Pipeline:
-    trigger_aggregator -> window_capture -> oe_runner ->
-        skill_tester (eval) -> harness_registry (record) ->
-        promotion gate -> evt.{tree,skill}.promoted
+The router LLM picks ONE of {tree_rewriter, skill_rewriter,
+prompt_rewriter} based on the trigger payload, runs the chosen branch,
+and writes a proposal to harness_registry (Phase 3).
 """

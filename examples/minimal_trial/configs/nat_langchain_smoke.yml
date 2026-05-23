@@ -1,0 +1,16 @@
+functions:
+  harness_contract_summary:
+    _type: harness_contract_summary
+    required_channels:
+      - obs.proprio
+      - ctl.plan.amend
+      - ctl.trial.start
+      - ctl.trial.stop
+      - evt.log
+
+workflow:
+  _type: sequential_executor
+  tool_list:
+    - harness_contract_summary
+  description: End-to-end NAT LangChain smoke test for the harness contracts.
+  return_error_on_exception: false

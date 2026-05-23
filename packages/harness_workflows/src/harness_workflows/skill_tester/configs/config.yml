@@ -1,0 +1,7 @@
+functions:
+  skill_tester_stub: { _type: skill_tester_stub }
+
+workflow:
+  _type: sequential_executor
+  tool_list: [skill_tester_stub]
+  raise_type_incompatibility: false

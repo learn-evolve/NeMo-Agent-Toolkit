@@ -1,0 +1,7 @@
+functions:
+  narrator_stub: { _type: narrator_stub }
+
+workflow:
+  _type: sequential_executor
+  tool_list: [narrator_stub]
+  raise_type_incompatibility: false

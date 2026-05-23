@@ -1,7 +1,11 @@
-"""Post-trial analysis (port of /home/jetson1/agents/high-postmortem).
+"""Postmortem workflow — parallel analyzers + aggregator.
 
-Phase 2 implements as NAT parallel_executor with three sub-analyzers:
-    trajectory_summarizer || failure_analyzer || skill_proposer
-Always emits evt.postmortem.complete (the per-attempt BT tree
-bus_waits on this channel).
+Triggered by ctl.trial.stop. Four analyzers run concurrently via
+NAT's ``parallel_executor`` and an aggregator fuses their blocks into
+a narrated postmortem summary.
+
+  - ``trajectory_analyzer``  highlights deviations from expected.
+  - ``failure_classifier``    categorizes the failure mode.
+  - ``skill_proposer``        suggests skill rewrites.
+  - ``narrator_recap``        produces a J-3SO-voiced summary.
 """

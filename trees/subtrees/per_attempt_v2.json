@@ -16,6 +16,18 @@
        "args": ["evaluate", "capture", "--stage", "planning", "--step", "attempt_start"],
        "timeout_s": 10.0},
 
+      {"type": "bus_emit", "name": "ctl.arm.active_planner.sampling",
+       "channel": "ctl.arm.active_planner",
+       "payload": {"source": "sampling_controller",
+                   "meta": {"source": "per_attempt_v2",
+                            "reason": "default_low_level_controller"}}},
+
+      {"type": "skill", "name": "arm-start-folded-rest",
+       "skill": "arm_goto_preset",
+       "args": ["--preset", "carry_tucked",
+                "--duration-s", "20"],
+       "timeout_s": 5.0},
+
       {"type": "parallel",
        "name": "explore-while-refine",
        "policy": "success_on_all",

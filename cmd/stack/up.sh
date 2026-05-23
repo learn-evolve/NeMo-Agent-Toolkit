@@ -61,10 +61,15 @@ CONTINUOUS_SERVICES=(
   # voice_router (STT → bus) MUST be alive before behavior-tree-runner waits for the
   # first verbal task.
   "voice_router:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/voice_router/skill.py"
+  # Dedicated narration shim. This keeps short spoken/log summaries from
+  # blocking behind BT/OE planning calls on the main llm-shim. If an Anthropic
+  # API key is present it uses the real Anthropic backend; otherwise it still
+  # gives narration a separate local Codex-backed queue with the Haiku model id.
+  "narrator-llm-shim:bash -lc 'BACKEND="${HARNESS_NARRATOR_SHIM_BACKEND:-}"; if [ -z "$BACKEND" ]; then if [ -n "${ANTHROPIC_API_KEY:-}" ]; then BACKEND=anthropic; else BACKEND=codex; fi; fi; exec "$HARNESS_ROOT/bin/llm-shim" --host "${HARNESS_NARRATOR_SHIM_HOST:-127.0.0.1}" --port "${HARNESS_NARRATOR_SHIM_PORT:-11436}" --default-model "${HARNESS_NARRATOR_MODEL:-claude-haiku-4-5}" --budget-usd "${HARNESS_NARRATOR_SHIM_BUDGET_USD:-1.0}" --backend "$BACKEND"'"
   # narrator (bus → /brain/tts). HARNESS_NARRATOR_QUIET=1 silences audio
   # without changing the rest of the pipeline. Default is AUDIO ON; the
   # `harness start --quiet` flag exports HARNESS_NARRATOR_QUIET=1.
-  "narrator:python3 $HOME/skills/narrator/skill.py"
+  "narrator:env HARNESS_NARRATOR_SHIM_URL=${HARNESS_NARRATOR_SHIM_URL:-http://127.0.0.1:11436/v1/chat/completions} HARNESS_NARRATOR_MODEL=${HARNESS_NARRATOR_MODEL:-claude-haiku-4-5} python3 $HOME/skills/narrator/skill.py"
   # Innate brain layer. brain_client subscribes to /brain/tts and owns the
   # cloud/app-facing agent and skill services; input_manager publishes
   # /brain/chat_in for voice_router when microphone/STT credentials are present.
@@ -145,13 +150,17 @@ CONTINUOUS_SERVICES=(
   "mid-skill-tester:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-skill-tester/agent.py serve"
 
   # ─── LOW tier: BT engine + author responder ──────────────────────────
+  # Dedicated BT/OE planning shim. This keeps prompt_refine/plan_synth from
+  # competing with VLM critics, mid-corrector, or narration on the default
+  # shim. behavior-tree-runner exports HARNESS_OE_API_BASE to this endpoint.
+  "planner-llm-shim:bash -lc 'exec "$HARNESS_ROOT/bin/llm-shim" --host "${HARNESS_PLANNER_SHIM_HOST:-127.0.0.1}" --port "${HARNESS_PLANNER_SHIM_PORT:-11437}" --default-model "${HARNESS_OE_MODEL:-${HARNESS_REASONING_MODEL:-gpt-5.4-mini}}" --budget-usd "${HARNESS_PLANNER_SHIM_BUDGET_USD:-5.0}" --backend "${HARNESS_PLANNER_SHIM_BACKEND:-codex}"'"
   # bt-author runs BEFORE behavior-tree-runner so the first patch-proposal request
   # from a postmortem finds a listener (Redis pubsub has no buffer; a late
   # subscriber misses the message). v1 = deterministic no-op stub; v2
   # wires the LLM shim for low-cost edits or structural rewrites.
   "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
   # behavior-tree-runner — top-level orchestrator. Loads root.json and ticks it forever.
-  "behavior-tree-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/behavior-tree-runner/skill.py run-tree $HARNESS_ROOT/trees/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+  "behavior-tree-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE HARNESS_OE_API_BASE=${HARNESS_OE_API_BASE:-http://127.0.0.1:11437/v1} python3 $HOME/skills/behavior-tree-runner/skill.py run-tree $HARNESS_ROOT/trees/root.json --max-ticks 5000000 --tick-hz 10 --trace"
 )
 
 # Services in this set can cause robot motion directly, launch controllers, or
@@ -362,7 +371,7 @@ _continuous_tmux_window_exists() {
   local name="$1"
   have tmux || return 1
   tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null || return 1
-  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | rg -qx "$name"
+  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | grep -Fxq "$name"
 }
 
 _continuous_tmux_pane_pid() {
@@ -607,7 +616,7 @@ _log_monitor_is_running() {
   local win; win=$(_log_monitor_window)
   have tmux || return 1
   tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null || return 1
-  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | rg -qx "$win"
+  tmux list-windows -t "$CODEX_TMUX_SESSION" -F '#{window_name}' 2>/dev/null | grep -Fxq "$win"
 }
 
 _log_monitor_start() {

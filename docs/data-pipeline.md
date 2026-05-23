@@ -19,6 +19,7 @@ Common files:
 | `bus_events.jsonl` | Redis bus event sidecar |
 | `dialogue.jsonl` | Human/agent dialogue |
 | `scene.jsonl` | Scene and VLM summaries |
+| `evaluation/` | Stage captures and final VLM-ready task judgement manifest |
 | `narration.jsonl` | Robot narration/progress |
 | `annotations.jsonl` | Human/model annotations |
 | `plan_history.jsonl` | Plan and amend history |
@@ -78,12 +79,37 @@ The expected durable path is:
 1. Trial opens and sidecars begin.
 2. Trial stops and sidecars flush.
 3. `episode-close` writes/validates primary artifacts.
-4. `trial_index.write_index()` refreshes `index.json`.
-5. Optional HF upload pushes the trial.
-6. `.hf_verified` marks read-back success.
-7. Janitor/prune removes heavy local files only after validation and upload.
+4. `harness evaluate finalize` writes `evaluation/final_manifest.json` and
+   `evaluation/vlm_request.json` from planning/pre/post task captures.
+5. `trial_index.write_index()` refreshes `index.json`.
+6. Optional HF upload pushes the trial.
+7. `.hf_verified` marks read-back success.
+8. Janitor/prune removes heavy local files only after validation and upload.
 
 Never prune the only local copy before validation and verified upload.
+
+## Stage Evaluation
+
+Every important step should capture enough context for later judgement:
+
+- task text and plan,
+- stage name: `planning`, `pre_task`, `pre_skill`, `post_skill`, `post_task`,
+- main-eye and wrist image references,
+- segmented object detections from `obs.vision.*`,
+- scene critic summaries from `evt.scene.*`,
+- target pose, arm status, map/world snapshot when available,
+- outcome hint from the skill or supervisor.
+
+Use:
+
+```sh
+harness evaluate capture --trial-id <id> --exp-id <id> --stage pre_task --step before_execute
+harness evaluate capture --trial-id <id> --exp-id <id> --stage post_task --step after_execute
+harness evaluate finalize --trial-id <id> --exp-id <id>
+```
+
+The final manifest is designed for a VLM judge. It compares before/after
+images and segmented objects and returns a strict success judgement.
 
 ## OpenEvolve Outputs
 

@@ -19,7 +19,7 @@ pip install --user uv                  # one-time
 
 # Daily
 harness up                             # safe stack: bus + listeners + agents (no motion)
-harness up --with-motion               # adds maurice_bringup + planners + bt-runner
+harness up --with-motion               # adds maurice_bringup + planners + behavior-tree-runner
 harness start                          # launch the root BT (trees/root.json)
 harness eval e2e smoke                 # sequenced bus-message + screenshot eval → VLM-readable report
 harness doctor                         # green = nothing is STUB and inventory has no drift
@@ -117,7 +117,7 @@ talk over the Redis bus. The full event taxonomy is in
 │   ├── __init__.py                  ← re-exports Narration + validators
 │   ├── narration.py                 ← bus-narrated logger; 48 callers across skills+agents (most-used module)
 │   ├── validators.py                ← runtime schema/contract validators (required_fields, matches_event_schema)
-│   ├── bt_compile.py                ← compile JSON BT → py_trees 2.x graph; used by ~/skills/bt-runner
+│   ├── bt_compile.py                ← compile JSON BT → py_trees 2.x graph; used by ~/skills/behavior-tree-runner
 │   ├── bus_log.py                   ← Redis-bus structured logging helpers
 │   ├── inventory.py                 ← backend for `harness inventory`; parses SKILL.md/AGENT.md frontmatter
 │   ├── doctor_checks.py             ← backend for `harness doctor`; STUB-detection, missing-SUCCESS.md, inventory drift

@@ -28,15 +28,16 @@ Skills and agents live OUTSIDE this tree:
 The harness exposes them to the installed CLIs by symlink:
 
 ```
-~/.codex/skills         -> ~/skills          # via cmd/refs/link.sh
+~/.codex/skills/shared  -> ~/skills          # via cmd/refs/link.sh
 ~/.codex/agents         -> ~/agents          # via cmd/refs/link.sh
 ~/.openclaw/plugin-skills/shared -> ~/skills
 ~/.openclaw/agents/shared        -> ~/agents
 ```
 
-`~/innate-os` is the application that **calls** those skills and agents; it is
-mounted into this tree as `./innate-os` (symlink, read-only from the harness's
-perspective — never write through it).
+`~/innate-os` is the application that **calls** those skills and agents. The
+harness references it directly through `INNATE_OS_ROOT` / `INNATE_OS_DIR`
+env vars (see `docs/getting-started.md`). Do NOT mount it inside this tree;
+there must be no `~/.learning-harness/innate-os` symlink or directory.
 
 ## Rules for working in this repo
 
@@ -56,17 +57,18 @@ perspective — never write through it).
    harness agents-share new <name>    # creates ~/agents/<name>/{AGENT.md,agent.py,prompts/,tools/,success/,failure/}
    ```
 
-4. **lib/ scripts are thin dispatchers.** Keep heavy logic out of bash; put it
-   in the skill/agent it dispatches to. Each lib script should be readable in
-   one screen.
+4. **`cmd/` scripts are thin dispatchers.** Keep heavy logic out of bash; put
+   it in the skill/agent it dispatches to. Each `cmd/` script should be
+   readable in one screen.
 
 5. **State that survives across runs** lives in `state/` (PIDs, logs,
    snapshots, secrets). State that belongs to one trial lives in `runs/<id>/`
    and is owned by the `log-stream` skill — nothing else writes there.
 
-6. **Refs and mounts are read-only.** `refs/` is force-synced from upstream by
-   `harness refs sync`; `innate-os` is a symlink mount. Local edits in either
-   will be lost or will leak into the wrong repo.
+6. **Refs and mounts are read-only.** `vendor/` is force-synced from upstream
+   by `harness refs sync`; `~/innate-os` is referenced via env vars, not
+   mounted into this tree. Local edits to either will be lost or will leak
+   into the wrong repo.
 
-See `README.md` for the layout overview, `INTERFACING.md` for the bus/contract
-surface, and `RECOMMENDATIONS.md` for design notes.
+See `README.md` for the layout overview, `docs/INTERFACING.md` for the
+bus/contract surface, and `docs/RECOMMENDATIONS.md` for design notes.

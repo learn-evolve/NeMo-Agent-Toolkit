@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "contracts/bt.schema.json",
   "title": "BehaviorTree",
-  "description": "Behavior tree definition consumed by the bt-runner skill. A tree is a single root node; every node has a `type` and an optional `name`, and either `children` (composites/decorators) or `leaf` parameters. LLM authors emit this shape; postmortem agents propose JSON Patches against it.",
+  "description": "Behavior tree definition consumed by the behavior-tree-runner skill. A tree is a single root node; every node has a `type` and an optional `name`, and either `children` (composites/decorators) or `leaf` parameters. LLM authors emit this shape; postmortem agents propose JSON Patches against it.",
   "type": "object",
   "required": ["version", "root"],
   "properties": {

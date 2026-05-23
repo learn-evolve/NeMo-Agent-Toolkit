@@ -76,3 +76,8 @@ vendor/
 # --- claude code worktrees and sub-agent transcripts ---
 .claude/
 
+
+# Large model blobs (>100MB, GitHub-rejected)
+mobileclip*.ts
+*.pt
+*.bin

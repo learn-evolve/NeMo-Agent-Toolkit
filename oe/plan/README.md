@@ -33,7 +33,7 @@ harness llm-shim down
 | dimension     | what it checks                                                    |
 | ------------- | ----------------------------------------------------------------- |
 | sections      | required headings present (Goal, Architecture, Milestones, …)     |
-| files         | real on-disk paths (`bt-runner`, `bt.schema.json`, `evt.log`, …)  |
+| files         | real on-disk paths (`behavior-tree-runner`, `bt.schema.json`, `evt.log`, …)  |
 | concepts      | orchestrator/sub-skill/retry/voice/BehaviorTree.CPP/etc.          |
 | length        | 1500..5000 words (triangular)                                     |
 | milestones    | ≥3 enumerated milestones under a Milestones heading               |

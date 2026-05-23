@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# bt — dispatcher for the bt-runner skill (behavior trees).
+# bt — dispatcher for the behavior-tree-runner skill (behavior trees).
 #
-# The skill lives at $HARNESS_SKILLS_ROOT/bt-runner/skill.py
-# (default: ~/skills/bt-runner/skill.py). Per AGENTS.md the harness
+# The skill lives at $HARNESS_SKILLS_ROOT/behavior-tree-runner/skill.py
+# (default: ~/skills/behavior-tree-runner/skill.py). Per AGENTS.md the harness
 # itself ships no skill content — this is a thin dispatcher.
 set -euo pipefail
 
@@ -10,10 +10,10 @@ ROOT="${HARNESS_ROOT:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.
 SKILLS_ROOT="${HARNESS_SKILLS_ROOT:-$HOME/skills}"
 export HARNESS_ROOT HARNESS_SKILLS_ROOT="$SKILLS_ROOT"
 
-SKILL="$SKILLS_ROOT/bt-runner/skill.py"
+SKILL="$SKILLS_ROOT/behavior-tree-runner/skill.py"
 
 if [ ! -f "$SKILL" ]; then
-  echo "bt: bt-runner skill missing at $SKILL" >&2
+  echo "bt: behavior-tree-runner skill missing at $SKILL" >&2
   echo "    run 'harness skills pull' to clone the skills repo." >&2
   exit 1
 fi
@@ -27,7 +27,7 @@ case "$sub" in
   respond)    exec python3 "$SKILL" respond       "$@" ;;
   help|-h|--help|"")
     cat <<EOF
-harness bt — behavior tree dispatcher (bt-runner skill)
+harness bt — behavior tree dispatcher (behavior-tree-runner skill)
 
 usage:
   harness bt validate    <tree.json>

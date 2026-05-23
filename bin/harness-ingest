@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""harness-ingest — build & submit LLM ingestion bundles for skill evals.
+
+The continual-learning loop produces per-skill eval runs under
+``runs/_skill_eval/<skill>/<ts>/``. Each run is a self-contained record
+of one trial (report.md, summary.json, bus_capture.jsonl, frames/).
+This driver bundles a run plus the skill's authored artifacts
+(SKILL.md, SUCCESS.md, skill.py, lessons.jsonl) into a prompt the
+learning harness can hand to either Codex (code-first) or Claude
+(behavior-first) for feedback. The shim does the actual model call so
+no provider keys are needed on-device.
+
+Subcommands:
+
+  bundle <skill> [--ts <ts>] [--target codex|claude|both]
+      Build a bundle for one eval run (defaults to the most recent).
+      Always writes ``runs/_skill_eval/<skill>/<ts>/bundle.json``.
+      With ``--target`` also dumps the formatted prompt to
+      ``ingest_prompt_<target>.{txt,json}`` so a human can inspect it.
+
+  bundle-all [--since <ts>]
+      Iterate every skill / run under ``runs/_skill_eval`` and write
+      bundle.json into each. ``--since`` filters runs older than the
+      given timestamp.
+
+  submit <skill> <ts> [--target codex|claude|both]
+      Build the bundle, format it, POST it to the shim, and save the
+      model's reply to ``ingest_<target>.json``. Best-effort: if the
+      shim is down we still persist the bundle and a stub response
+      that records the connection error.
+
+All paths route through ``$HOME`` / ``HARNESS_ROOT`` / ``HARNESS_SKILLS_ROOT``
+so this works in dev and in the deployed harness without tweaks.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+
+# --- path bootstrap so we can import harness.ingest ---
+_HARNESS_ROOT = Path(
+    os.environ.get("HARNESS_ROOT", Path.home() / ".learning-harness")
+)
+_HARNESS_PY = _HARNESS_ROOT / "pylib"
+if _HARNESS_PY.is_dir() and str(_HARNESS_PY) not in sys.path:
+    sys.path.insert(0, str(_HARNESS_PY))
+
+from harness import ingest  # noqa: E402
+
+try:  # narration is best-effort — works whether or not redis is up.
+    from harness.narration import Narration  # noqa: E402
+except Exception:  # pragma: no cover — defensive
+    Narration = None  # type: ignore[assignment]
+
+
+AGENT_NAME = "harness-ingest"
+
+
+def _narrator():
+    if Narration is None:
+        return None
+    try:
+        return Narration(AGENT_NAME)
+    except Exception:  # pragma: no cover — defensive
+        return None
+
+
+def _say(nar, text: str, **fields) -> None:
+    """Emit a narration line if Redis is up; always echo to stderr."""
+    if nar is not None:
+        try:
+            nar.say(text, **fields)
+            return
+        except Exception:
+            pass
+    extras = " ".join(f"{k}={v}" for k, v in fields.items())
+    print(f"[{AGENT_NAME}] {text} {extras}".rstrip(),
+          file=sys.stderr, flush=True)
+
+
+# ----------------------------- subcommands ---------------------------------
+
+def _resolve_targets(arg: str) -> list[str]:
+    """Map ``--target`` into a concrete list of submission targets."""
+    arg = (arg or "").strip().lower()
+    if arg in ("", "both"):
+        return ["codex", "claude"]
+    if arg in ("codex", "claude"):
+        return [arg]
+    raise SystemExit(f"unknown --target: {arg!r} (codex|claude|both)")
+
+
+def _write_prompt_for_target(run_dir: Path, target: str, bundle: dict) -> Path:
+    """Materialize the formatted prompt next to the bundle for inspection.
+
+    Codex prompts are plain text (chat-completions-friendly), Claude
+    prompts are an Anthropic Messages body, so the on-disk extension
+    differs. The CLI prints the path so the operator can `cat`/`jq` it.
+    """
+    if target == "codex":
+        prompt = ingest.format_for_codex(bundle)
+        out = run_dir / "ingest_prompt_codex.txt"
+        out.write_text(prompt, encoding="utf-8")
+        return out
+    if target == "claude":
+        payload = ingest.format_for_claude(bundle)
+        out = run_dir / "ingest_prompt_claude.json"
+        out.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return out
+    raise ValueError(f"unknown target: {target}")
+
+
+def cmd_bundle(args: argparse.Namespace) -> int:
+    nar = _narrator()
+    skill = args.skill
+    try:
+        ts = args.ts or ingest.latest_ts(skill)
+        if ts is None:
+            _say(nar, "no eval runs found", skill=skill)
+            return 2
+        bundle = ingest.build_bundle(skill, ts)
+    except FileNotFoundError as exc:
+        _say(nar, "bundle.failed", skill=skill, err=str(exc))
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    bundle_path = ingest.save_bundle(skill, ts, bundle)
+    _say(nar, "bundle.written", skill=skill, ts=ts, path=str(bundle_path))
+    print(str(bundle_path))
+
+    if args.target:
+        run_dir = bundle_path.parent
+        for target in _resolve_targets(args.target):
+            p = _write_prompt_for_target(run_dir, target, bundle)
+            _say(nar, "prompt.written", target=target, path=str(p))
+            print(str(p))
+    return 0
+
+
+def cmd_bundle_all(args: argparse.Namespace) -> int:
+    nar = _narrator()
+    n = 0
+    failures = 0
+    for skill, ts in ingest.iter_recent_runs(since=args.since):
+        try:
+            bundle = ingest.build_bundle(skill, ts)
+            p = ingest.save_bundle(skill, ts, bundle)
+            n += 1
+            _say(nar, "bundle.written", skill=skill, ts=ts, path=str(p))
+            print(f"{skill} {ts} -> {p}")
+        except Exception as exc:  # noqa: BLE001
+            failures += 1
+            _say(nar, "bundle.failed", skill=skill, ts=ts, err=str(exc))
+            print(f"  ! {skill} {ts}: {exc}", file=sys.stderr)
+    _say(nar, "bundle-all.done", count=n, failures=failures)
+    return 0 if failures == 0 else 1
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    nar = _narrator()
+    skill, ts = args.skill, args.ts
+    try:
+        bundle = ingest.build_bundle(skill, ts)
+    except FileNotFoundError as exc:
+        _say(nar, "submit.failed", skill=skill, ts=ts, err=str(exc))
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    bundle_path = ingest.save_bundle(skill, ts, bundle)
+    _say(nar, "bundle.written", skill=skill, ts=ts, path=str(bundle_path))
+
+    targets = _resolve_targets(args.target)
+    any_error = False
+    for target in targets:
+        if target == "codex":
+            prompt = ingest.format_for_codex(bundle)
+            response = ingest.submit_to_codex(prompt)
+        else:
+            payload = ingest.format_for_claude(bundle)
+            response = ingest.submit_to_claude(payload)
+        out = ingest.save_response(skill, ts, target, response)
+        if "error" in response:
+            any_error = True
+            _say(nar, "submit.shim_error", target=target,
+                 err=response.get("error"))
+        else:
+            _say(nar, "submit.ok", target=target, path=str(out))
+        print(f"{target}: {out}")
+    return 0 if not any_error else 1
+
+
+# ----------------------------- argparse ------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog=AGENT_NAME,
+        description="Bundle per-skill eval runs into LLM-ingestion prompts.",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("bundle", help="build bundle for one eval run")
+    s.add_argument("skill")
+    s.add_argument("--ts", default=None,
+                   help="eval-run timestamp (default: latest)")
+    s.add_argument("--target", default=None,
+                   help="also write formatted prompt: codex|claude|both")
+    s.set_defaults(func=cmd_bundle)
+
+    s = sub.add_parser("bundle-all", help="bundle every recent eval run")
+    s.add_argument("--since", default=None,
+                   help="skip runs with ts < <since>")
+    s.set_defaults(func=cmd_bundle_all)
+
+    s = sub.add_parser("submit", help="bundle + POST to the local shim")
+    s.add_argument("skill")
+    s.add_argument("ts")
+    s.add_argument("--target", default="both",
+                   help="codex|claude|both (default: both)")
+    s.set_defaults(func=cmd_submit)
+
+    return p
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

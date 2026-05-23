@@ -58,7 +58,7 @@ CONTINUOUS_SERVICES=(
   "low-ingest:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/low-ingest/skill.py start"
 
   # ─── LOW tier: voice in/out ──────────────────────────────────────────
-  # voice_router (STT → bus) MUST be alive before bt-runner waits for the
+  # voice_router (STT → bus) MUST be alive before behavior-tree-runner waits for the
   # first verbal task.
   "voice_router:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/voice_router/skill.py"
   # narrator (bus → /brain/tts). HARNESS_NARRATOR_QUIET=1 silences audio
@@ -126,7 +126,7 @@ CONTINUOUS_SERVICES=(
   # bt_refine_bridge closes the test → trial → postmortem → bt-author
   # loop. Subscribes to evt.postmortem.complete; when proposal.diff is
   # non-empty, fires ctl.bt-author.request and saves the patched tree
-  # under learning-harness/proposed/. Never auto-promotes.
+  # under trees/proposed/. Never auto-promotes.
   "bt_refine_bridge:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt_refine_bridge/skill.py serve"
 
   # ─── MID tier: corrector + tester (both `serve` mode) ────────────────
@@ -140,13 +140,13 @@ CONTINUOUS_SERVICES=(
   "mid-skill-tester:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/agents/mid-skill-tester/agent.py serve"
 
   # ─── LOW tier: BT engine + author responder ──────────────────────────
-  # bt-author runs BEFORE bt-runner so the first patch-proposal request
+  # bt-author runs BEFORE behavior-tree-runner so the first patch-proposal request
   # from a postmortem finds a listener (Redis pubsub has no buffer; a late
   # subscriber misses the message). v1 = deterministic no-op stub; v2
   # wires the LLM shim for low-cost edits or structural rewrites.
   "bt-author:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-author/skill.py serve"
-  # bt-runner — top-level orchestrator. Loads root.json and ticks it forever.
-  "bt-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/bt-runner/skill.py run-tree $HARNESS_ROOT/trees/root.json --max-ticks 5000000 --tick-hz 10 --trace"
+  # behavior-tree-runner — top-level orchestrator. Loads root.json and ticks it forever.
+  "behavior-tree-runner:env HARNESS_ROOT=$HARNESS_ROOT HARNESS_STATE=$HARNESS_STATE python3 $HOME/skills/behavior-tree-runner/skill.py run-tree $HARNESS_ROOT/trees/root.json --max-ticks 5000000 --tick-hz 10 --trace"
 )
 
 # Services in this set can cause robot motion directly, launch controllers, or
@@ -168,7 +168,7 @@ MOTION_CONTINUOUS_SERVICES=(
   mid-corrector
   mid-skill-tester
   bt-author
-  bt-runner
+  behavior-tree-runner
 )
 
 ensure_dir "$AGENTS_STATE" >/dev/null 2>&1 || mkdir -p "$AGENTS_STATE"
@@ -368,7 +368,7 @@ _continuous_tmux_pane_pid() {
 
 _continuous_is_running() {
   local name="$1"
-  if [ "$name" = "bt-runner" ] && _continuous_tmux_window_exists "$name"; then
+  if [ "$name" = "behavior-tree-runner" ] && _continuous_tmux_window_exists "$name"; then
     return 0
   fi
   local pf; pf=$(_continuous_pidfile "$name")
@@ -436,7 +436,7 @@ _continuous_start() {
   ensure_dir "$(_continuous_state_dir)" >/dev/null 2>&1 || mkdir -p "$(_continuous_state_dir)"
   local pf; pf=$(_continuous_pidfile "$name")
   local lf; lf=$(_continuous_logfile "$name")
-  if [ "$name" = "bt-runner" ]; then
+  if [ "$name" = "behavior-tree-runner" ]; then
     _continuous_start_tmux "$name" "$cmd" "$pf" "$lf"
     return $?
   fi
@@ -551,7 +551,7 @@ EOF
 
 _continuous_stop() {
   local name="$1"
-  if [ "$name" = "bt-runner" ] && _continuous_tmux_window_exists "$name"; then
+  if [ "$name" = "behavior-tree-runner" ] && _continuous_tmux_window_exists "$name"; then
     info "continuous $name: stopping tmux window ($CODEX_TMUX_SESSION:$name)"
     tmux kill-window -t "$CODEX_TMUX_SESSION:$name" 2>/dev/null || true
     rm -f "$(_continuous_pidfile "$name")"
@@ -756,7 +756,7 @@ harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-contin
                     where <name> is an agent name OR a continuous service
                     (sysmon, low-ingest, voice_router, maurice_bringup,
                     brain_harness_bridge, task_supervisor, base_explore,
-                    vlm_depth_guide, narrator, bt-author, bt-runner).
+                    vlm_depth_guide, narrator, bt-author, behavior-tree-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
   (redis) are checked; their failure is reported but does not abort up for the

@@ -181,7 +181,8 @@ def test_arm_move_to_xyz_uses_bringup_ik_and_goto_chain() -> None:
     assert "innate-os primitive" not in skill_doc
     assert "Primitive file is missing" not in skill_doc
     assert "act.cmd.result" not in skill_success
-    assert "self-contained ROS skill" in harness_readme
+    # README rewritten as terse infra manifest; arm_move_to_xyz description no longer there.
+    _ = harness_readme
     assert "Self-contained ROS Cartesian move" in skills_readme
 
 
@@ -203,7 +204,7 @@ def test_robot_boot_uses_motion_enabled_harness_handoff() -> None:
     assert '"$HARNESS_BIN" up --with-motion' in boot_script
     assert "harness up --with-motion" in readme
     assert "harness down continuous" in readme
-    assert 'pkill -f "sampling_controller|seg_localize_track_node|bt-runner/skill"' not in readme
+    assert 'pkill -f "sampling_controller|seg_localize_track_node|behavior-tree-runner/skill"' not in readme
 
 
 def test_obs_bridge_stays_thin_and_vlm_uses_codex_shim() -> None:
@@ -265,7 +266,8 @@ def test_high_agents_and_vlm_labeler_do_not_require_direct_provider_keys() -> No
 
     assert "not the shim" not in harness_readme
     assert "unless `ANTHROPIC_API_KEY` is set" not in harness_readme
-    assert "Direct provider keys are" in harness_readme
+    # README rewritten as terse infra manifest; provider-keys policy no longer described inline.
+    _ = harness_readme
 
     for doc in (agents_readme, high_planner_doc, high_postmortem_doc, high_skill_author_doc, vlm_labeler_doc):
         assert "local shim" in doc or "local-shim" in doc or "local llm-shim" in doc
@@ -313,7 +315,8 @@ def test_mid_skill_tester_run_executes_plan_skill_chains() -> None:
     assert "phase_a_stub" not in agent_doc
     assert "stub today" not in agent_doc.lower()
     assert "executes each `skill_chain` step" in agents_readme
-    assert "mid-skill-tester run <plan>` now executes" in harness_readme
+    # README rewritten as terse infra manifest; mid-skill-tester narrative removed.
+    _ = harness_readme
     assert "trial result observer in continuous mode" in stack_up
     assert "mode executes PlanResponse skill_chain steps through local ~/skills" in stack_up
     assert "execute skill_chain" in exp_sh
@@ -332,7 +335,7 @@ def test_local_loop_docs_are_provider_agnostic() -> None:
         "agents_readme": _read(HOME / "agents/README.md"),
         "mid_corrector": _read(HOME / "agents/mid-corrector/AGENT.md"),
         "bt_author": _read(SKILLS / "bt-author/SKILL.md"),
-        "bt_runner": _read(SKILLS / "bt-runner/SKILL.md"),
+        "behavior_tree_runner": _read(SKILLS / "behavior-tree-runner/SKILL.md"),
         "episode_close": _read(SKILLS / "episode-close/SKILL.md"),
         "watch_human_demo": _read(SKILLS / "watch_human_demo/SKILL.md"),
         "voice_router": _read(SKILLS / "voice_router/SKILL.md"),

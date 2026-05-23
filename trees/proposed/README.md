@@ -1,4 +1,4 @@
-# learning-harness/proposed/
+# trees/proposed/
 
 Inbox for **proposed-but-not-yet-applied** BT patches and subtree
 candidates. high-postmortem writes `proposal.diff` per trial, but

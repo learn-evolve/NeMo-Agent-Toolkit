@@ -23,7 +23,7 @@ The Python compiler/helper lives at:
 The runtime dispatcher calls:
 
 ```text
-/home/jetson1/skills/bt-runner/skill.py
+/home/jetson1/skills/behavior-tree-runner/skill.py
 ```
 
 ## Validation
@@ -137,7 +137,7 @@ Generated BTs and skills must:
 - include finite timeouts,
 - publish a clear `meta.source` for commands,
 - keep motion authority inside named skills/services,
-- leave proposed outputs under `learning-harness/proposed/` until promoted.
+- leave proposed outputs under `trees/proposed/` until promoted.
 
 ## Refine Loop
 

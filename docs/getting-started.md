@@ -103,7 +103,7 @@ harness bt run /home/jetson1/.learning-harness/trees/smoke-root.json --trace
 ```
 
 The `harness start` shortcut runs the configured root tree through the
-`bt-runner` skill.
+`behavior-tree-runner` skill.
 
 ## OpenEvolve
 

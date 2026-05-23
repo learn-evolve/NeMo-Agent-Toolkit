@@ -11,9 +11,9 @@ from harness.bt_compile import TickCtx, load_and_compile
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "contracts/bt.schema.json").read_text())
 TREE_DIRS = (
-    ROOT / "learning-harness",
-    ROOT / "learning-harness/subtrees",
-    ROOT / "learning-harness/proposed",
+    ROOT / "trees",
+    ROOT / "trees/subtrees",
+    ROOT / "trees/proposed",
 )
 
 
@@ -23,7 +23,7 @@ def _tree_files() -> list[Path]:
         files.extend(
             path
             for path in tree_dir.glob("*.json")
-            if path.name not in {"root.json", "smoke-root.json"} or path.parent == ROOT / "learning-harness"
+            if path.name not in {"root.json", "smoke-root.json"} or path.parent == ROOT / "trees"
         )
     return sorted(files)
 
@@ -45,7 +45,7 @@ def test_behavior_tree_json_assets_validate() -> None:
 
 def test_root_tree_loads_and_expands_subtrees() -> None:
     tree, root = load_and_compile(
-        ROOT / "learning-harness/root.json",
+        ROOT / "trees/root.json",
         TickCtx(harness_root=ROOT),
     )
 

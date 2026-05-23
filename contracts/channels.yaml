@@ -86,7 +86,7 @@ channels:
   # The continuous services (task_filter_node, sampling_controller,
   # base_explore, brain_harness_bridge, task_supervisor, vlm_depth_guide)
   # are the real planner. They run forever and react to small bus messages.
-  # The BT planner (bt-runner) does NOT call blocking arm/perception
+  # The BT planner (behavior-tree-runner) does NOT call blocking arm/perception
   # skills; it sets the task, watches progress events, and decides when
   # to stop the trial or escalate.
 
@@ -97,13 +97,14 @@ channels:
       color: str?
       shape: str?
       prompt: str?              # alternative to color/shape — free text
+      task_prompt: str?         # alias for `prompt` accepted by brain_harness_bridge
       crate_xyz: "[float, float, float]?"
       meta: object?
     purpose: |
       Set the focus task for the continuous planner. brain_harness_bridge
       bridges this to ROS /task/prompt (std_msgs/String) so task_filter_node
       reparses its focus color/shape at runtime. Either {color, shape} or
-      {prompt} must be provided.
+      {prompt}/{task_prompt} must be provided.
 
   - name: ctl.goal.override
     direction: bus→bot
@@ -313,19 +314,9 @@ channels:
       for sidecar files when this fires.
 
   # ──────────── Plan synthesis (per_attempt_v2) ────────────
-  - name: ctl.task.refined
-    direction: bot→bus
-    payload:
-      ts: float
-      raw: str                  # operator's verbatim ctl.voice.task.prompt
-      refined_plan: str         # full best_program.md from prompt_refine
-      demo_id: "str?"
-      invocation_id: "str?"
-      metrics: "object?"
-    purpose: |
-      Output of OE seed-1 (~/skills/prompt_refine). per_attempt_v2's
-      plan_synth leaf subscribes to this channel to learn the refined
-      operator task before invoking OE seed-2.
+  # ctl.task.refined is defined under "Prompt refinement" below; per_attempt_v2's
+  # plan_synth leaf subscribes to it to learn the refined operator task before
+  # invoking OE seed-2.
 
   - name: ctl.task.plan
     direction: bot→bus
@@ -349,7 +340,7 @@ channels:
 
   # ──────────── Voice interaction (operator → harness) ────────────
   # Produced by the brain_client STT path (or any operator tooling) and
-  # consumed by bt-runner (bus_wait), task_supervisor, base_explore, and
+  # consumed by behavior-tree-runner (bus_wait), task_supervisor, base_explore, and
   # narrator. The protocol is three channels with a fixed verb vocabulary so
   # the BT can author wait+timeout patterns against known intents.
   - name: ctl.voice.command

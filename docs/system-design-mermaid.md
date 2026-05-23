@@ -20,7 +20,7 @@ flowchart LR
   Robot[Robot hardware]
   Redis[(Redis bus)]
   Harness[learning-harness CLI and stack]
-  BT[bt-runner root tree]
+  BT[behavior-tree-runner root tree]
   OESkills[OpenEvolve projects]
   Skills[skills repo daemons and one-shot skills]
   Agents[agents repo high and mid agents]
@@ -64,7 +64,7 @@ sequenceDiagram
   participant Brain as innate-os brain
   participant Harness as learning-harness
   participant Bus as Redis
-  participant BT as bt-runner
+  participant BT as behavior-tree-runner
   participant Skill as skills daemons
   participant ROS as ROS robot layer
   participant LLM as llm-shim

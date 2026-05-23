@@ -39,7 +39,7 @@ The BT refinement path is:
 trial failure
   -> logs/postmortem/proposal
   -> bt_refine_bridge or manual review
-  -> proposed tree under learning-harness/proposed/
+  -> proposed tree under trees/proposed/
   -> harness bt validate
   -> uv run pytest
   -> manual promotion

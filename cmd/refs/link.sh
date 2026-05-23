@@ -35,8 +35,9 @@ link_pair() {
 
 info "linking ~/skills + ~/agents into tools ${HARNESS_DRY_RUN:+(dry-run)}"
 
-# Codex: surface the whole skills + agents roots at ~/.codex/{skills,agents}.
-link_pair "$HARNESS_SKILLS_ROOT" "$CODEX_HOME/skills"                   "$CODEX_HOME"
+# Codex has built-in system skills under ~/.codex/skills, so expose robot
+# skills as a shared namespace without clobbering that directory.
+link_pair "$HARNESS_SKILLS_ROOT" "$CODEX_HOME/skills/shared"            "$CODEX_HOME"
 link_pair "$HARNESS_AGENTS_ROOT" "$CODEX_HOME/agents"                   "$CODEX_HOME"
 
 # Openclaw: namespaced sub-dirs so the symlink doesn't clobber per-install entries.

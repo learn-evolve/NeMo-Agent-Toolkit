@@ -182,7 +182,7 @@ def write_codebase_pointers_file(path: str | Path) -> Path:
         HARNESS_ROOT / "contracts" / "bt.schema.json",
         HARNESS_ROOT / "contracts" / "routes.yaml",
         HARNESS_ROOT / "cmd" / "stack" / "up.sh",
-        SKILLS_ROOT / "bt-runner" / "skill.py",
+        SKILLS_ROOT / "behavior-tree-runner" / "skill.py",
         AGENTS_ROOT / "high-planner" / "agent.py",
         AGENTS_ROOT / "high-postmortem" / "agent.py",
     ]

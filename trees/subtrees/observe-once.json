@@ -20,7 +20,7 @@
         "payload": {
           "ts": 0,
           "tier": "low",
-          "agent": "bt-runner",
+          "agent": "behavior-tree-runner",
           "event": "subtree.observe_once.done",
           "data": {"subtree": "observe-once/v1"}
         }

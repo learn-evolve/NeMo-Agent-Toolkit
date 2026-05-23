@@ -63,7 +63,7 @@ Do not make `uv run pytest` depend on a live robot.
 Generated plans and BTs should land in proposed/output directories first:
 
 ```text
-learning-harness/proposed/
+trees/proposed/
 runs/oe/<project>/<timestamp>/
 ```
 

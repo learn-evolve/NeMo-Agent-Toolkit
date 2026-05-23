@@ -31,7 +31,7 @@ cloning or mounting `innate-os` inside the harness tree.
 | `harness up` | Start Redis, LLM shim, Codex tmux, logs, and safe continuous services |
 | `harness up --with-motion` | Include motion-capable services and BT runner |
 | `harness down` | Stop supervised stack components |
-| `harness bt ...` | Dispatch to `/home/jetson1/skills/bt-runner/skill.py` |
+| `harness bt ...` | Dispatch to `/home/jetson1/skills/behavior-tree-runner/skill.py` |
 | `harness oe ...` | Run OpenEvolve projects under `oe/` |
 | `harness observe` | Snapshot selected Redis/robot observation channels |
 | `harness test-cycle` | Smoke-test skills/agents and imports |
@@ -117,15 +117,15 @@ The continuous service table lives in `cmd/stack/up.sh`. Important entries:
 | `preset_executor` | Arm focus preset execution |
 | `arm_mux` | Arm command contribution telemetry/mux support |
 | `bt-author` | BT patch proposal responder |
-| `bt-runner` | Root BT runtime |
+| `behavior-tree-runner` | Root BT runtime |
 
 Most of these live under `/home/jetson1/skills`, not in this repository.
 
 ## Behavior Trees
 
-BT assets are JSON under `learning-harness/`. They validate against
+BT assets are JSON under `trees/`. They validate against
 `contracts/bt.schema.json` and compile through `pylib/harness/bt_compile.py`
-or the external `bt-runner` skill.
+or the external `behavior-tree-runner` skill.
 
 The production pattern is event-driven:
 

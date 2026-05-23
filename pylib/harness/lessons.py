@@ -31,19 +31,31 @@ This module has no third-party deps — pathlib + json + datetime only.
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 
+def _skills_root() -> Path:
+    """Resolve the skills root, honoring ``HARNESS_SKILLS_ROOT``.
+
+    Matches the convention used by ``harness.inventory`` and the
+    post-mortem agent so the ledger lives next to the skill it
+    describes regardless of where the harness is rooted.
+    """
+    return Path(os.environ.get("HARNESS_SKILLS_ROOT") or (Path.home() / "skills"))
+
+
 def _ledger_path(skill_name: str) -> Path:
     """Return the canonical ledger path for ``skill_name``.
 
     The path convention is fixed by spec at
-    ``~/skills/<name>/lessons.jsonl``.
+    ``$HARNESS_SKILLS_ROOT/<name>/lessons.jsonl`` (default
+    ``~/skills/<name>/lessons.jsonl``).
     """
-    return Path.home() / "skills" / skill_name / "lessons.jsonl"
+    return _skills_root() / skill_name / "lessons.jsonl"
 
 
 def _iter_records(path: Path) -> list[dict]:

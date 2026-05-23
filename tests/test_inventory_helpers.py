@@ -27,7 +27,7 @@ def test_inventory_exports_expected_context_files(tmp_path) -> None:
 
     capabilities = json.loads((tmp_path / "capabilities.json").read_text())
     names = {row["name"] for row in capabilities}
-    assert "bt-runner" in names
+    assert "behavior-tree-runner" in names
     assert "prompt_refine" in names
     assert "high-planner" in names
 
@@ -50,6 +50,6 @@ def test_individual_inventory_writers_return_paths(tmp_path) -> None:
 def test_capability_inventory_markdown_mentions_core_runtime() -> None:
     text = build_capability_inventory()
 
-    assert "skill: bt-runner" in text
+    assert "skill: behavior-tree-runner" in text
     assert "skill: prompt_refine" in text
     assert "agent: high-planner" in text

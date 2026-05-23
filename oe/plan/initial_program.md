@@ -21,7 +21,7 @@ Make the robot's behavior orchestrated by **behavior trees**:
 
 ## 2. Existing pieces (do not duplicate)
 
-- `~/skills/bt-runner/skill.py` — Python tick engine. JSON tree format
+- `~/skills/behavior-tree-runner/skill.py` — Python tick engine. JSON tree format
   validated against `~/.learning-harness/contracts/bt.schema.json`.
   Supports `sequence`, `selector`, `parallel`, `retry`, `inverter`,
   `timeout`, plus `skill`, `bus_emit`, `llm_decision` leaves.
@@ -49,11 +49,11 @@ voice / app / agent
 +--------------------+      +----------------------+
         |                              |
         v                              v
-  ~/skills/bt-runner   --->   /execute_skill action
+  ~/skills/behavior-tree-runner   --->   /execute_skill action
   (Python tick loop)          (innate-os/skills_action_server)
 ```
 
-- The Python `bt-runner` ticks JSON trees at 10 Hz.
+- The Python `behavior-tree-runner` ticks JSON trees at 10 Hz.
 - A new **ROS 2 package `maurice_behavior_trees`** (C++,
   BehaviorTree.CPP) ticks the same JSON shape inside the ROS graph
   so we can call controllers (`/cmd_vel`, MoveIt actions, Nav2 BT
@@ -76,7 +76,7 @@ voice / app / agent
 ## 5. Evolution loop
 
 1. `high-planner` emits `tree.json` for a trial.
-2. `bt-runner` (Py or C++) ticks it; every leaf emits
+2. `behavior-tree-runner` (Py or C++) ticks it; every leaf emits
    `bt.tick { tree_id, tick, status, leaf }` on `evt.log`.
 3. `low-executor` publishes leaf success/failure metrics to
    `swarm.narration.numeric`.
@@ -91,12 +91,12 @@ voice / app / agent
 - An `intent_switch` leaf in the orchestrator selects the active
   sub-skill subtree.
 - Live BT swap happens by writing a new `tree.json` to the bus on
-  `ctl.bt.swap` — bt-runner reloads at the next tick boundary.
+  `ctl.bt.swap` — behavior-tree-runner reloads at the next tick boundary.
 
 ## 7. Milestones
 
 1. Land the `maurice_behavior_trees` ROS 2 package skeleton + colcon build.
-2. Implement a `ros_action` leaf in bt-runner that calls Nav2 / MoveIt.
+2. Implement a `ros_action` leaf in behavior-tree-runner that calls Nav2 / MoveIt.
 3. Wire `swarm.intent` -> `intent_switch` leaf.
 4. Add `harness bt evolve <project>` invoking `harness oe run`.
 5. Run a 100-iteration evolution on a stuck-recovery tree against
@@ -104,7 +104,7 @@ voice / app / agent
 
 ## 8. Failure modes & how we know
 
-- **Schema-invalid trees** → bt-runner exit 3; postmortem refuses to
+- **Schema-invalid trees** → behavior-tree-runner exit 3; postmortem refuses to
   propose against an unparseable tree.
 - **Leaf raises** → that node returns FAILURE; `bt.leaf_exception` event.
 - **Loop forever** → `--max-ticks` enforced at the runner; exit 2

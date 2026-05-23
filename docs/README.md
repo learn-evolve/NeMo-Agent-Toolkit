@@ -29,7 +29,7 @@ should talk to `/home/jetson1/innate-os` directly.
 | `bin/harness` | Main CLI dispatcher |
 | `cmd/` | Shell subcommands for stack, BT, OE, refs, HF, and runtime actions |
 | `contracts/` | JSON/YAML schemas for BTs, events, routes, channels, and plans |
-| `learning-harness/` | Behavior-tree JSON assets and proposed tree outputs |
+| `trees/` | Behavior-tree JSON assets and proposed tree outputs |
 | `oe/` | OpenEvolve projects for plan refinement and debug planning |
 | `pylib/harness/` | Small Python helpers used by skills, agents, tests, and CLIs |
 | `runs/` | Runtime output: trials, logs, OE runs, generated artifacts |
@@ -55,10 +55,10 @@ Skills and agents live outside this repository:
    `episode.h5`, HF upload, and pruning.
 5. [troubleshooting.md](troubleshooting.md): common runtime failures and
    recovery commands.
-6. [info/INTERFACING.md](info/INTERFACING.md): direct interface contracts
+6. [INTERFACING.md](INTERFACING.md): direct interface contracts
    between the harness, Redis, ROS, skills, agents, and `innate-os`.
-7. [info/LOOP.md](info/LOOP.md): trial, postmortem, OE, and BT refinement loop.
-8. [info/RECOMMENDATIONS.md](info/RECOMMENDATIONS.md): current cleanup and
+7. [LOOP.md](LOOP.md): trial, postmortem, OE, and BT refinement loop.
+8. [RECOMMENDATIONS.md](RECOMMENDATIONS.md): current cleanup and
    integration priorities.
 
 ## Current Model Contract

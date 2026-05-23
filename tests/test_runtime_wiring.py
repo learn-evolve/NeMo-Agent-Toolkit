@@ -51,12 +51,12 @@ def test_evaluate_cli_help() -> None:
     assert "finalize" in result.stdout
 
 
-def test_continuous_bt_runner_points_at_existing_tree() -> None:
+def test_continuous_behavior_tree_runner_points_at_existing_tree() -> None:
     up_sh = (ROOT / "cmd/stack/up.sh").read_text()
 
     assert "root.pick_all.json" not in up_sh
     assert "$HARNESS_ROOT/trees/root.json" in up_sh
-    assert (ROOT / "learning-harness/root.json").is_file()
+    assert (ROOT / "trees/root.json").is_file()
 
 
 def test_active_skill_imports_that_block_trial_loop() -> None:

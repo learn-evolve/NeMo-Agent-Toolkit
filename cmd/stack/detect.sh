@@ -39,13 +39,15 @@ probe_shell_wired() {
       found=1
     fi
   done
-  [ $found -eq 0 ] && printf 'shell     %sunwired%s (no rc sources env.sh)\n' "$C_YELLOW" "$C_RESET"
+  if [ "$found" -eq 0 ]; then
+    printf 'shell     %sunwired%s (no rc sources env.sh)\n' "$C_YELLOW" "$C_RESET"
+  fi
 }
 
 probe_links() {
   local pair t s d state
   for pair in \
-      "skills:$CODEX_HOME/skills" \
+      "skills:$CODEX_HOME/skills/shared" \
       "agents:$CODEX_HOME/agents" \
       "skills:$OPENCLAW_HOME/plugin-skills/shared" \
       "agents:$OPENCLAW_HOME/agents/shared"; do

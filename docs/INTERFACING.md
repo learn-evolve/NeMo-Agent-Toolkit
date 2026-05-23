@@ -34,7 +34,7 @@ Important command groups:
 | `harness up/down/status` | `cmd/stack/up.sh` | Process supervision |
 | `harness redis` | `cmd/stack/redis.sh` | Redis lifecycle |
 | `harness llm-shim` | `cmd/stack/llm_shim.sh` | OpenAI/Anthropic-compatible local LLM endpoint |
-| `harness bt` | `cmd/learn/bt.sh` | Dispatch to `/home/jetson1/skills/bt-runner/skill.py` |
+| `harness bt` | `cmd/learn/bt.sh` | Dispatch to `/home/jetson1/skills/behavior-tree-runner/skill.py` |
 | `harness oe` | `cmd/learn/oe.sh` | Run OpenEvolve projects |
 | `harness observe` | `cmd/learn/observe.sh` | Snapshot Redis/robot observations |
 | `harness hf` | `cmd/learn/hf.sh` | HF upload wrappers |

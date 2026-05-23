@@ -2,7 +2,7 @@
 
 The LLM-editable substrate is the JSON tree (validated against
 `contracts/bt.schema.json`). This module compiles that JSON into a
-runnable `py_trees.behaviour.Behaviour` graph; the bt-runner skill
+runnable `py_trees.behaviour.Behaviour` graph; the behavior-tree-runner skill
 ticks it via `py_trees.trees.BehaviourTree`.
 
 Two API surfaces:
@@ -432,7 +432,7 @@ class BusWait(_CtxLeaf):
     ctl.task.complete events for different focus colors). When `match` is
     omitted, any payload on the channel succeeds.
 
-    Ticks are nominally ~10Hz from bt-runner, so timeout_ticks=600 ≈ 60s.
+    Ticks are nominally ~10Hz from behavior-tree-runner, so timeout_ticks=600 ≈ 60s.
     """
 
     def __init__(self, name: str, ctx: TickCtx, channel: str,
@@ -1091,7 +1091,7 @@ def load_and_compile(path: Path | str, ctx: TickCtx
 
 
 # ── tree-walk helper (used by runner to decide whether to start the LLM
-#    listener — keeps the legacy behavior of bt-runner) ──────────────────────
+#    listener — keeps the legacy behavior of behavior-tree-runner) ──────────────────────
 
 
 def tree_uses_llm(json_tree: dict) -> bool:
@@ -1115,7 +1115,7 @@ def tree_uses_llm(json_tree: dict) -> bool:
 def tree_bus_wait_channels(json_tree: dict) -> set:
     """Set of Redis channels referenced by any bus_wait node in the tree.
     Empty set means no bus_wait nodes; the runner can skip the listener
-    entirely. Used by bt-runner.run_tree() to start the bus listener."""
+    entirely. Used by behavior-tree-runner.run_tree() to start the bus listener."""
     channels: set = set()
 
     def walk(node: Any) -> None:

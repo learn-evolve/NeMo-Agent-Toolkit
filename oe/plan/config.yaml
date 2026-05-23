@@ -44,7 +44,7 @@ prompt:
 
       * keep sections: Goal, Existing pieces, Architecture, Tree taxonomy,
         Evolution loop, Voice / runtime switching, Milestones, Failure modes;
-      * reference real artifacts on disk by exact path (~/skills/bt-runner,
+      * reference real artifacts on disk by exact path (~/skills/behavior-tree-runner,
         ~/.learning-harness/contracts/bt.schema.json, etc.);
       * use ROS 2 + BehaviorTree.CPP for the C++ BT layer;
       * name the new BT ROS package WITHOUT colliding with the existing

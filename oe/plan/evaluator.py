@@ -30,7 +30,7 @@ REQUIRED_SECTIONS = (
 )
 
 KEY_FILES = (
-    "bt-runner",
+    "behavior-tree-runner",
     "bt.schema.json",
     "high-planner",
     "high-postmortem",

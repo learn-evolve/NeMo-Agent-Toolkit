@@ -26,6 +26,15 @@ harness doctor                         # green = nothing is STUB and inventory h
 harness down                           # stop everything
 ```
 
+### Enable on reboot (systemd)
+
+```sh
+sudo cp ~/.learning-harness/systemd/learning-harness.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable learning-harness.service
+```
+
+After reboot the harness comes up to "online + waiting" (bus up, every CONTINUOUS_SERVICES daemon alive, BT runner idle on the first verbal task). Motion is OFF by default — set `Environment=HARNESS_BOOT_AUTOSTART_MOTION=1` in the unit file to opt in, only after the operator has confirmed e-stop reset. Logs: `journalctl -u learning-harness.service -f` and `/var/log/learning-harness-bringup.log`.
+
 ---
 
 ## Three tiers in one breath

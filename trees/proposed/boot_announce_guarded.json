@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "tree_id": "subtree/boot_announce_guarded/v1",
+  "description": "Guarded boot prelude that tries to speak the help banner, but degrades cleanly if /brain/tts has no subscriber so headless runs can continue.",
+  "root": {
+    "type": "sequence",
+    "name": "boot_announce_guarded",
+    "children": [
+      {
+        "type": "bus_emit",
+        "name": "evt.boot_announce_guarded.start",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "behavior-tree-runner",
+          "event": "boot_announce_guarded.start",
+          "level": "info",
+          "data": {
+            "tree": "subtree/boot_announce_guarded/v1"
+          }
+        }
+      },
+      {
+        "type": "selector",
+        "name": "announce_or_skip",
+        "children": [
+          {
+            "type": "retry",
+            "name": "boot_announce_retry",
+            "n": 2,
+            "child": {
+              "type": "skill",
+              "name": "boot_announce",
+              "skill": "boot_announce",
+              "args": [],
+              "timeout_s": 20.0
+            }
+          },
+          {
+            "type": "always_success",
+            "name": "skip_boot_announce"
+          }
+        ]
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.boot_announce_guarded.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "behavior-tree-runner",
+          "event": "boot_announce_guarded.done",
+          "level": "info",
+          "data": {
+            "tree": "subtree/boot_announce_guarded/v1"
+          }
+        }
+      }
+    ]
+  }
+}

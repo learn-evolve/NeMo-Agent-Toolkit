@@ -65,6 +65,11 @@ CONTINUOUS_SERVICES=(
   # without changing the rest of the pipeline. Default is AUDIO ON; the
   # `harness start --quiet` flag exports HARNESS_NARRATOR_QUIET=1.
   "narrator:python3 $HOME/skills/narrator/skill.py"
+  # Innate brain layer. brain_client subscribes to /brain/tts and owns the
+  # cloud/app-facing agent and skill services; input_manager publishes
+  # /brain/chat_in for voice_router when microphone/STT credentials are present.
+  "brain_client:ros2 launch brain_client brain_client.launch.py"
+  "input_manager:ros2 launch brain_client input_manager.launch.py"
 
   # Safe ROS sensor bringup: stereo camera + perception only. No arm driver,
   # no planner, no task_filter /arm_goal bridge, no cloud task stack.
@@ -393,6 +398,9 @@ _continuous_names() {
   local entry
   for entry in "${CONTINUOUS_SERVICES[@]}"; do
     local name="${entry%%:*}"
+    if [ "${HARNESS_UP_WITH_MOTION:-0}" = "1" ] && [ "$name" = "maurice_sensors" ]; then
+      continue
+    fi
     if [ "${HARNESS_UP_WITH_MOTION:-0}" != "1" ] && _is_motion_continuous "$name"; then
       continue
     fi
@@ -737,7 +745,7 @@ _agents_down() {
 
 cmd_up_usage() {
   cat >&2 <<'EOF'
-harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [<component>]
+harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-continuous] [--wait-ready [--wait-ready-timeout N]] [<component>]
 
   Bring up the local stack in dependency order:
     redis (required) -> foxglove (ROS, optional) -> continuous (safe by default)
@@ -756,7 +764,8 @@ harness up [--with-motion] [--no-ros] [--no-foxglove] [--no-agents] [--no-contin
                     where <name> is an agent name OR a continuous service
                     (sysmon, low-ingest, voice_router, maurice_bringup,
                     brain_harness_bridge, task_supervisor, base_explore,
-                    vlm_depth_guide, narrator, bt-author, behavior-tree-runner).
+                    vlm_depth_guide, narrator, brain_client, input_manager,
+                    bt-author, behavior-tree-runner).
 
   Exits 0 even if optional components fail (warning logged). Required components
   (redis) are checked; their failure is reported but does not abort up for the
@@ -766,6 +775,7 @@ EOF
 
 cmd_up() {
   local no_ros=0 no_foxglove=0 no_agents=0 no_continuous=0 no_llm_shim=0 no_codex_agent=0 only=""
+  local wait_ready=0 wait_ready_timeout=120
   export HARNESS_UP_WITH_MOTION="${HARNESS_UP_WITH_MOTION:-0}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -776,6 +786,8 @@ cmd_up() {
       --no-llm-shim) no_llm_shim=1; shift ;;
       --no-agents)     no_agents=1; shift ;;
       --no-continuous) no_continuous=1; shift ;;
+      --wait-ready)    wait_ready=1; shift ;;
+      --wait-ready-timeout) wait_ready_timeout="${2:-120}"; shift 2 ;;
       -h|--help)       cmd_up_usage; return 0 ;;
       --) shift; break ;;
       -*) err "unknown flag: $1"; cmd_up_usage; return 2 ;;
@@ -904,6 +916,11 @@ cmd_up() {
     done
   fi
   ok "harness up: complete (see: harness status)"
+  if [ "$wait_ready" = 1 ]; then
+    info "harness up: --wait-ready — gating on boot-ready (${wait_ready_timeout}s)"
+    cmd_boot_ready --timeout "$wait_ready_timeout"
+    return $?
+  fi
   return 0
 }
 
@@ -1285,12 +1302,13 @@ harness up | down | status | restart | logs | agents
 
 Production launcher for the local stack (Stage C C.7 runtime).
 
-  up      [--no-ros] [--no-foxglove] [--no-agents] [<component>]  bring stack up
+  up      [--no-ros] [--no-foxglove] [--no-agents] [--wait-ready] [<component>]  bring stack up
   down    [<component>]                           stop one or all
   status                                          per-component table
   restart <component>                             stop+start one
   logs    <component> [--tail N]                  view logs
   agents  <list|start|stop|status>                wrap individual agents
+  boot-ready [--timeout N] [--with-motion]        block until all CONTINUOUS up
 
 Components: redis, obs_bridge, foxglove, codex-agent, llm-shim, continuous, agents
             (or any continuous service / innate-os agent name).

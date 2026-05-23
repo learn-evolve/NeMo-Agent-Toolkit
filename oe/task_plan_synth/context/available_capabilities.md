@@ -375,16 +375,16 @@ metadata:
 - path: `/home/jetson1/skills/narrator`
 - entrypoint: `/home/jetson1/skills/narrator/skill.py`
 
-# narrator — speak harness events via /brain/tts
+# narrator — continual narrator on /brain/tts + /brain/narration
 
-Long-running. Translates a curated set of redis bus channels into short
-spoken lines on the ROS `/brain/tts` topic so Maurice voices what's
-happening.
+Long-running. Translates a curated set of redis bus channels into:
 
-## Inputs
+1. Short **spoken** lines on the ROS `/brain/tts` topic (audio), and
+2. Per-emit **JSON-encoded `std_msgs/String`** records on
+   `/brain/narration` (text record bound to ROS time, captured by
+   `bag-recorder` for every trial).
 
-- Redis bus (subscribes): `ctl.task.set`, `ctl.task.complete`,
-  `ctl.trial.{start,stop}`, `evt.task.progress`, `evt.stuck.detected`,
+The narration topic stays on even in QUIET mode — only the TTS audio is
 
 ## skill: observe
 - path: `/home/jetson1/skills/observe`

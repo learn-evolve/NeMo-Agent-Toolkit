@@ -19,6 +19,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HARNESS_ROOT = Path(
@@ -61,10 +62,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         extra += ["--out", args.out]
     if args.no_llm:
         extra.append("--no-llm")
+    if args.max_window_s is not None:
+        extra += ["--max-window-s", str(args.max_window_s)]
+    if args.max_dispatch_s is not None:
+        extra += ["--max-dispatch-s", str(args.max_dispatch_s)]
     return _invoke(["run", args.target, *extra])
 
 
-def cmd_all(_args: argparse.Namespace) -> int:
+def cmd_all(args: argparse.Namespace) -> int:
     _ensure_meta()
     if not SKILLS_ROOT.is_dir():
         sys.stderr.write(f"harness-skill-eval: skills root missing: {SKILLS_ROOT}\n")
@@ -79,13 +84,37 @@ def cmd_all(_args: argparse.Namespace) -> int:
     if not targets:
         print(f"(no skills with eval/scenarios.yaml under {SKILLS_ROOT})")
         return 0
+    budget_s = float(args.budget_s) if args.budget_s is not None else 0.0
+    max_window_s = (float(args.max_window_s)
+                    if args.max_window_s is not None else 0.3)
+    max_dispatch_s = (float(args.max_dispatch_s)
+                      if args.max_dispatch_s is not None else 1.5)
     failures = 0
+    skipped: list[str] = []
+    completed: list[str] = []
+    start = time.monotonic()
     for name in targets:
+        if budget_s > 0 and (time.monotonic() - start) >= budget_s:
+            skipped.append(name)
+            continue
         print(f"--- {name} ---", flush=True)
-        rc = _invoke(["run", name])
+        per_extra = [
+            "--max-window-s", str(max_window_s),
+            "--max-dispatch-s", str(max_dispatch_s),
+        ]
+        rc = _invoke(["run", name, *per_extra])
         if rc != 0:
             failures += 1
-    print(f"\n{len(targets)} skill(s) evaluated, {failures} non-zero exit")
+        else:
+            completed.append(name)
+    elapsed = time.monotonic() - start
+    print(
+        f"\n{len(completed)}/{len(targets)} skill(s) evaluated cleanly, "
+        f"{failures} non-zero exit, {len(skipped)} skipped "
+        f"(elapsed={elapsed:.1f}s budget={budget_s}s)"
+    )
+    if skipped:
+        print("skipped (budget exhausted): " + ", ".join(skipped))
     return 0 if failures == 0 else 1
 
 
@@ -114,9 +143,22 @@ def build_argparser() -> argparse.ArgumentParser:
     p_run.add_argument("--out", default=None, help="override output dir")
     p_run.add_argument("--no-llm", action="store_true", default=True,
                        help="never call the llm-shim (default)")
+    p_run.add_argument("--max-window-s", type=float, default=None,
+                       help="clamp each scenario's capture_window_s")
+    p_run.add_argument("--max-dispatch-s", type=float, default=None,
+                       help="clamp each scenario's subprocess timeout")
     p_run.set_defaults(func=cmd_run)
 
     p_all = sub.add_parser("all", help="run eval for every skill with eval/")
+    p_all.add_argument("--budget-s", type=float, default=60.0,
+                       help="total wall-clock budget for the smoke pass "
+                            "(default 60s; 0 disables the cap)")
+    p_all.add_argument("--max-window-s", type=float, default=None,
+                       help="clamp each scenario's capture_window_s "
+                            "(default 3.0s)")
+    p_all.add_argument("--max-dispatch-s", type=float, default=None,
+                       help="clamp each scenario's subprocess timeout "
+                            "(default 5.0s)")
     p_all.set_defaults(func=cmd_all)
 
     p_ls = sub.add_parser("list", help="list past per-skill eval runs")

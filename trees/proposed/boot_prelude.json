@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "tree_id": "subtree/boot_prelude/v1",
+  "description": "Resilient boot prelude that tries to speak the help banner, but skips cleanly if /brain/tts is unavailable and still captures the initial ground-state snapshot.",
+  "root": {
+    "type": "sequence",
+    "name": "boot_prelude",
+    "children": [
+      {
+        "type": "bus_emit",
+        "name": "evt.boot_prelude.start",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "behavior-tree-runner",
+          "event": "boot_prelude.start",
+          "level": "info",
+          "data": {
+            "tree": "subtree/boot_prelude/v1"
+          }
+        }
+      },
+      {
+        "type": "selector",
+        "name": "announce_or_skip",
+        "children": [
+          {
+            "type": "retry",
+            "name": "boot_announce_retry",
+            "n": 2,
+            "child": {
+              "type": "skill",
+              "name": "boot_announce",
+              "skill": "boot_announce",
+              "args": [],
+              "timeout_s": 12.0
+            }
+          },
+          {
+            "type": "bus_emit",
+            "name": "evt.boot_prelude.skip",
+            "channel": "evt.log",
+            "payload": {
+              "ts": 0,
+              "tier": "low",
+              "agent": "behavior-tree-runner",
+              "event": "boot_prelude.skip",
+              "level": "warn",
+              "data": {
+                "reason": "boot_announce_unavailable",
+                "tree": "subtree/boot_prelude/v1"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "subtree",
+        "name": "ground-state",
+        "path": "subtrees/observe-once.json"
+      },
+      {
+        "type": "bus_emit",
+        "name": "evt.boot_prelude.done",
+        "channel": "evt.log",
+        "payload": {
+          "ts": 0,
+          "tier": "low",
+          "agent": "behavior-tree-runner",
+          "event": "boot_prelude.done",
+          "level": "info",
+          "data": {
+            "tree": "subtree/boot_prelude/v1"
+          }
+        }
+      }
+    ]
+  }
+}

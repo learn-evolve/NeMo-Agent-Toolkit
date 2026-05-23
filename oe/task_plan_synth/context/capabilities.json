@@ -178,7 +178,7 @@
     "kind": "skill",
     "name": "narrator",
     "path": "/home/jetson1/skills/narrator",
-    "summary": "# narrator \u2014 speak harness events via /brain/tts\n\nLong-running. Translates a curated set of redis bus channels into short\nspoken lines on the ROS `/brain/tts` topic so Maurice voices what's\nhappening.\n\n## Inputs\n\n- Redis bus (subscribes): `ctl.task.set`, `ctl.task.complete`,\n  `ctl.trial.{start,stop}`, `evt.task.progress`, `evt.stuck.detected`,",
+    "summary": "# narrator \u2014 continual narrator on /brain/tts + /brain/narration\n\nLong-running. Translates a curated set of redis bus channels into:\n\n1. Short **spoken** lines on the ROS `/brain/tts` topic (audio), and\n2. Per-emit **JSON-encoded `std_msgs/String`** records on\n   `/brain/narration` (text record bound to ROS time, captured by\n   `bag-recorder` for every trial).\n\nThe narration topic stays on even in QUIET mode \u2014 only the TTS audio is",
     "entrypoint": "/home/jetson1/skills/narrator/skill.py"
   },
   {

@@ -20,6 +20,14 @@ oe/plan_synth_*/
 oe/plan_*/
 oe/stuck_*/
 oe/task_*_2[0-9]*/
+# Legacy code (if invoked during reference reads) may still write
+# runtime dirs under _legacy/{runs,state}/. They are not tracked.
+_legacy/runs/
+_legacy/state/
+_legacy/oe/prompt_refine_*/
+_legacy/oe/plan_synth_*/
+_legacy/oe/plan_*/
+_legacy/oe/stuck_*/
 ipc/*/inbox/
 ipc/*/outbox/
 ipc/*/archive/

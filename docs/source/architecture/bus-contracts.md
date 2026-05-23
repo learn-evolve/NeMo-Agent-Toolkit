@@ -31,14 +31,17 @@ All payloads are JSON dicts. Two envelopes have special structure:
 ### `evt.log` — canonical structured log
 
 Validated by `_legacy/contracts/log_entry.schema.json`. Phase 1
-re-expresses as a Pydantic model that round-trips with the schema:
+re-expresses as a Pydantic model that round-trips with the schema
+byte-for-byte (`ts` is a float epoch, not ISO; `tier` is lowercase):
 
 ```python
 class LogEntry(BaseModel):
-    ts: str               # ISO 8601 with microseconds
-    tier: Literal["LOW", "MID", "HIGH", "OPS"]
+    model_config = ConfigDict(extra="forbid")
+
+    ts: float                                    # unix epoch seconds, microsecond precision
+    tier: Literal["low", "mid", "high"]
     agent: str
-    event: str
+    event: str                                   # dotted name from events.yaml
     trial_id: str | None = None
     exp_id: str | None = None
     trace_id: str | None = None

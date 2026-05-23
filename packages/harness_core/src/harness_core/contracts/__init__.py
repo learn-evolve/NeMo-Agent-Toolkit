@@ -1,10 +1,35 @@
-"""Wire-level contracts (Pydantic models + channel/route/event registries).
+"""Wire-level contracts.
 
-Phase 1 ports the JSON Schemas under _legacy/contracts/*.schema.json
-into Pydantic v2 models, preserving wire shapes exactly so the existing
-/home/jetson1/skills/* clients keep working unmodified.
+The legacy contracts under _legacy/contracts/{*.schema.json,*.yaml}
+remain authoritative on disk until they are progressively replaced.
+Each module here ports one legacy artifact to Pydantic + a loader that
+parses the original file, so round-trip tests can prove wire fidelity
+during the migration.
 
-Channel name source of truth (mirrored from _legacy/contracts/channels.yaml,
-_legacy/contracts/routes.yaml, _legacy/contracts/events.yaml) lives in
-this package once Phase 1 lands. Until then those YAMLs remain authoritative.
+Currently ported:
+    - log_entry.LogEntry         <- log_entry.schema.json
+    - episode_message.EpisodeMessage <- episode_message.schema.json
+    - channels.ChannelRegistry   <- channels.yaml
+
+Pending (Phase 1 follow-ups):
+    - routes, events, policy_defaults, interrupt_levels,
+      plan_request/response, skill_version, hf_eval_manifest, bt schema
+    - new contracts/timeouts.yaml, contracts/llm_budgets.yaml,
+      contracts/promotion.yaml (Phases 2-3)
 """
+
+from harness_core.contracts.channels import (
+    Channel,
+    ChannelRegistry,
+    load_channels,
+)
+from harness_core.contracts.episode_message import EpisodeMessage
+from harness_core.contracts.log_entry import LogEntry
+
+__all__ = [
+    "Channel",
+    "ChannelRegistry",
+    "EpisodeMessage",
+    "LogEntry",
+    "load_channels",
+]

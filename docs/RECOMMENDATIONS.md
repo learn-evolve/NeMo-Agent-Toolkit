@@ -58,6 +58,24 @@ The current local test suite is pure and safe. Add more tests in this order:
 
 Do not make `uv run pytest` depend on a live robot.
 
+## Per-Skill `eval.py` vs. Base Evaluator
+
+`~/skills/_skill_eval` is the canonical evaluator. Most skills should only
+ship `eval/scenarios.yaml` + `eval/expected.yaml` and rely on it. Write a
+per-skill `eval.py` override only when:
+
+- the scenario needs **hardware-conditional branching** (skip frames when no
+  camera, retry-with-different-params loops),
+- the verdict requires **custom frame scoring** beyond bus-trace diff (e.g.
+  pixel-space pose check, depth-image sanity),
+- the skill drives a **non-bus side-effect** that has to be inspected
+  directly (filesystem, external API).
+
+If the scenario can be described as "send these bus messages, expect this
+trace, optionally these frames" — keep it in YAML. Overrides are a
+maintenance cost: they bypass the shared report formatter and skip future
+`_skill_eval` upgrades automatically.
+
 ## Generated Output Policy
 
 Generated plans and BTs should land in proposed/output directories first:

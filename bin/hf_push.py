@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """hf_push — unified HuggingFace push utility for the learning harness.
 
-Four push targets:
+Five push targets:
 
   trial       one trial dir  (runs/exp-<exp_id>/trials/<trial_id>/)
               → hf://datasets/<ns>/skill-<skill>-episodes/exp-<exp_id>/<trial_id>/
@@ -14,6 +14,11 @@ Four push targets:
 
   messages    central LLM message dir (state/messages/<exp_id>/)
               → hf://datasets/<ns>/messages-<exp_id>/
+
+  eval        one per-skill eval run (runs/_skill_eval/<skill>/<ts>/)
+              → hf://datasets/<HARNESS_HF_EVAL_REPO>/<skill>/<ts>/
+              Bundles manifest.json + report.md + summary.json + rosbag clip
+              (if any) so the continual-learning history accumulates on HF.
 
 The `trial` mode reproduces what ~/skills/episode-close used to do inline,
 so episode-close can shell out here instead of duplicating the upload code.
@@ -267,6 +272,91 @@ def push_messages(exp_id: str) -> int:
         return 2
 
 
+# ── eval: one per-skill eval run ─────────────────────────────────────────────
+
+def push_eval(skill: str, *, ts: Optional[str] = None,
+              run_dir: Optional[str] = None,
+              repo: Optional[str] = None,
+              dry_run: bool = False,
+              no_bag: bool = False) -> int:
+    """Push one per-skill eval run. Thin wrapper over `hf_eval_push.push_eval_run`.
+
+    Resolution: if `run_dir` is given, use it verbatim. Else use
+    `runs/_skill_eval/<skill>/<ts>/`. If `ts` is absent, pick the most
+    recent ts under that skill.
+    """
+    # Ensure pylib is importable (the harness env sources it; subprocess
+    # callers may not).
+    pylib = str(HARNESS_ROOT / "pylib")
+    if pylib not in sys.path:
+        sys.path.insert(0, pylib)
+    try:
+        from harness import hf_eval_push  # type: ignore
+    except ImportError as exc:
+        _emit("hf.push.failed", data={"target": "eval", "skill": skill,
+                                      "error": f"import: {exc}"})
+        print(json.dumps({"status": "failed",
+                          "error": f"hf_eval_push not importable: {exc}"}),
+              file=sys.stderr)
+        return 2
+
+    # Resolve the run dir.
+    if run_dir:
+        rd = Path(run_dir).resolve()
+        if ts is None:
+            ts = rd.name
+    else:
+        base = Path(os.environ.get("HARNESS_RUNS_ROOT",
+                                   HARNESS_ROOT / "runs")) / "_skill_eval" / skill
+        if not base.is_dir():
+            print(json.dumps({"status": "skipped",
+                              "reason": "no_eval_runs",
+                              "skill": skill, "base": str(base)}))
+            return 1
+        if ts:
+            rd = base / ts
+        else:
+            tss = sorted([p.name for p in base.iterdir() if p.is_dir()])
+            if not tss:
+                print(json.dumps({"status": "skipped",
+                                  "reason": "no_ts_dirs",
+                                  "skill": skill, "base": str(base)}))
+                return 1
+            ts = tss[-1]
+            rd = base / ts
+
+    if no_bag:
+        os.environ["HARNESS_HF_EVAL_NOBAG"] = "1"
+
+    _emit("hf.push.start", data={"target": "eval", "skill": skill,
+                                 "ts": ts, "run_dir": str(rd)})
+    try:
+        res = hf_eval_push.push_eval_run(skill, ts, rd,
+                                         repo=repo, dry_run=dry_run)
+    except Exception as exc:
+        _emit("hf.push.failed", data={"target": "eval", "skill": skill,
+                                      "error": str(exc)})
+        print(json.dumps({"status": "failed", "error": str(exc)}),
+              file=sys.stderr)
+        return 2
+    status = res.get("status")
+    if status in ("pushed", "dry-run"):
+        _emit("hf.pushed", data={"target": "eval", "skill": skill,
+                                 "ts": ts, **{k: v for k, v in res.items()
+                                              if k in ("repo_id",
+                                                       "path_in_repo")}})
+    elif status == "skipped":
+        _emit("hf.push.skipped", data={"target": "eval", "skill": skill,
+                                       "ts": ts,
+                                       "reason": res.get("reason")})
+    else:
+        _emit("hf.push.failed", data={"target": "eval", "skill": skill,
+                                      "ts": ts,
+                                      "error": res.get("error") or res.get("reason")})
+    print(json.dumps(res, indent=2, default=str))
+    return 0 if status != "failed" else 2
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def main(argv) -> int:
@@ -285,6 +375,19 @@ def main(argv) -> int:
     pm = sub.add_parser("messages",    help="Push state/messages/<exp_id>/.")
     pm.add_argument("exp_id")
 
+    pev = sub.add_parser("eval",       help="Push one per-skill eval run.")
+    pev.add_argument("skill")
+    pev.add_argument("--ts", default=None,
+                     help="timestamp dir under runs/_skill_eval/<skill>/")
+    pev.add_argument("--run-dir", default=None,
+                     help="override run dir path")
+    pev.add_argument("--repo", default=None,
+                     help="target HF dataset id; default $HARNESS_HF_EVAL_REPO")
+    pev.add_argument("--dry-run", action="store_true",
+                     help="write manifest + stage bag, skip the network")
+    pev.add_argument("--no-bag", action="store_true",
+                     help="never bundle a rosbag clip with this push")
+
     args = ap.parse_args(argv)
     if args.cmd == "trial":
         return push_trial(Path(args.trial_dir).resolve())
@@ -294,6 +397,10 @@ def main(argv) -> int:
         return push_experiment(args.exp_id)
     if args.cmd == "messages":
         return push_messages(args.exp_id)
+    if args.cmd == "eval":
+        return push_eval(args.skill, ts=args.ts, run_dir=args.run_dir,
+                         repo=args.repo, dry_run=args.dry_run,
+                         no_bag=args.no_bag)
     return 2
 
 

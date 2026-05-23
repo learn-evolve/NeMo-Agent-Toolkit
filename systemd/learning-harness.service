@@ -1,0 +1,59 @@
+[Unit]
+# learning-harness — reboot-survivable bring-up.
+#
+# On Jetson reboot, drive the harness to a known "online + waiting" state:
+#   - every CONTINUOUS_SERVICES daemon is alive
+#   - the bus (Redis) is up
+#   - the BT runner is idle on the first verbal task (no robot motion)
+#
+# Install:
+#   sudo cp ~/.learning-harness/systemd/learning-harness.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable learning-harness.service
+#
+# Operate:
+#   sudo systemctl start  learning-harness.service       # bring up now
+#   sudo systemctl status learning-harness.service       # see state
+#   journalctl -u learning-harness.service -f            # follow live
+#   tail -f /var/log/learning-harness-bringup.log        # bringup log
+#
+# Motion is OFF by default (operator must press physical e-stop reset and
+# then `harness up --with-motion` manually). To autostart motion on boot,
+# uncomment the Environment line below.
+Description=Learning Harness boot-time bring-up (bus + listeners + BT idle)
+Documentation=file:///home/jetson1/.learning-harness/README.md
+# network-online is the only HARD requirement (Redis container needs DNS +
+# routing). docker.service / redis-server.service are best-effort: if they
+# exist they get ordered, but their absence does not block us.
+After=network-online.target docker.service redis-server.service
+Wants=network-online.target
+# Don't refuse to start if docker.service isn't installed — bringup.sh
+# launches the harness-redis container itself when docker is present.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=jetson1
+Group=jetson1
+# HOME must be set so env.sh resolves $HARNESS_ROOT and the .env loader works.
+Environment=HOME=/home/jetson1
+Environment=HARNESS_ROOT=/home/jetson1/.learning-harness
+# Opt-in: uncomment to autostart motion-capable services on boot. The
+# operator MUST press the physical e-stop reset before letting this happen.
+#Environment=HARNESS_BOOT_AUTOSTART_MOTION=1
+
+ExecStart=/home/jetson1/.learning-harness/systemd/learning-harness-bringup.sh
+# Graceful stop: `harness down` reverses the dependency order.
+ExecStop=/bin/bash -lc '. /home/jetson1/.learning-harness/env.sh && /home/jetson1/.learning-harness/bin/harness down'
+
+# Bringup can take a while on cold boot (dockerd warmup + redis ping wait +
+# per-service startup probes + boot-ready timeout). Give it 5 minutes.
+TimeoutStartSec=300
+TimeoutStopSec=120
+
+# Don't auto-restart on failure: a failed bringup wants a human to look at
+# the log, not a tight loop. systemctl status will show the failure.
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

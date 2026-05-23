@@ -31,6 +31,9 @@ commands:
   up [--no-ros] [--no-agents] [<comp>]   bring stack up (redis -> obs_bridge -> agents)
   down [<comp>]           stop the stack (or one component)
   status                  per-component state table (or `harness status detect` for installs)
+  boot-ready [--timeout N]  block until every CONTINUOUS_SERVICES daemon is alive
+                          + bus pings (default 120s). Exits 0 all-green, 1 partial,
+                          2 timeout. Used by systemd bringup to gate boot.
   restart <comp>          stop+start one component
   logs <comp> [--tail N]  view logs for one component
   agents <sub>            wrap innate-os agents:         list | start | stop | status
@@ -91,6 +94,7 @@ case "$cmd" in
   oe)          exec bash "$CMD/learn/oe.sh"          "$@" ;;
   up)      exec bash "$CMD/stack/up.sh" up "$@" ;;
   down)    exec bash "$CMD/stack/up.sh" down "$@" ;;
+  boot-ready) exec bash "$CMD/stack/up.sh" boot-ready "$@" ;;
   restart) exec bash "$CMD/stack/up.sh" restart "$@" ;;
   logs)    exec bash "$CMD/stack/up.sh" logs "$@" ;;
   agents)  exec bash "$CMD/stack/up.sh" agents "$@" ;;

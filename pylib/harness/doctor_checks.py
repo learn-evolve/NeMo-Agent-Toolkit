@@ -3,8 +3,11 @@
 # short snippet) and contributes to a fail count. stdlib + yaml only.
 from __future__ import annotations
 
+import importlib
+import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Iterable
@@ -198,11 +201,145 @@ def _readme_skill_names_ignore() -> set[str]:
     return set()
 
 
+def check_skill_eval_skill_present() -> int:
+    _section("_skill_eval skill present")
+    fails = 0
+    root = SKILLS_ROOT / "_skill_eval"
+    required = ("SKILL.md", "skill.py", "SUCCESS.md", "EVAL_TEMPLATE.md")
+    missing = [f for f in required if not (root / f).is_file()]
+    if missing:
+        for f in missing:
+            _fail(f"{root / f} missing")
+            fails += 1
+    else:
+        _ok(f"_skill_eval has all required files ({', '.join(required)})")
+    return fails
+
+
+def check_per_skill_eval_coverage() -> int:
+    _section("per-skill eval/ coverage (scenarios.yaml + expected.yaml)")
+    fails = 0
+    if not SKILLS_ROOT.is_dir():
+        _warn(f"skills root missing: {SKILLS_ROOT}")
+        return 0
+    missing: list[str] = []
+    covered = 0
+    for d in sorted(SKILLS_ROOT.iterdir()):
+        if not d.is_dir() or d.name == "_skill_eval":
+            continue
+        if not (d / "SKILL.md").is_file():
+            continue
+        scen = d / "eval" / "scenarios.yaml"
+        exp = d / "eval" / "expected.yaml"
+        if scen.is_file() and exp.is_file():
+            covered += 1
+            continue
+        missing.append(d.name)
+        _warn(f"{d.name}: missing eval starter (expected {scen} + {exp})")
+    if not missing:
+        _ok(f"all {covered} skills with SKILL.md ship eval/scenarios.yaml + eval/expected.yaml")
+    else:
+        _ok(f"{covered} skill(s) have eval/ coverage; {len(missing)} still need eval starter")
+    return fails
+
+
+def check_skill_eval_cli_executable() -> int:
+    _section("harness-skill-eval CLI is executable")
+    fails = 0
+    cli = HARNESS_ROOT / "bin" / "harness-skill-eval"
+    if not cli.exists():
+        _fail(f"{cli} missing")
+        return 1
+    try:
+        mode = cli.stat().st_mode
+    except OSError as e:
+        _fail(f"{cli}: stat error: {e}")
+        return 1
+    if not (mode & stat.S_IXUSR):
+        _fail(f"{cli} present but not executable (mode={oct(mode & 0o777)})")
+        fails += 1
+    else:
+        _ok(f"{cli} exists and is executable (mode={oct(mode & 0o777)})")
+    return fails
+
+
+def check_hf_eval_manifest_schema() -> int:
+    _section("HF eval manifest schema is loadable (Draft 2020-12)")
+    fails = 0
+    schema_path = HARNESS_ROOT / "contracts" / "hf_eval_manifest.schema.json"
+    if not schema_path.is_file():
+        _fail(f"{schema_path} missing")
+        return 1
+    try:
+        data = json.loads(schema_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError) as e:
+        _fail(f"{schema_path}: JSON parse error: {e}")
+        return 1
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError:
+        _warn(f"{schema_path}: jsonschema not installed; skipping Draft 2020-12 validation")
+        return 0
+    try:
+        Draft202012Validator.check_schema(data)
+    except Exception as e:
+        _fail(f"{schema_path}: not a valid Draft 2020-12 schema: {e}")
+        return 1
+    _ok(f"{schema_path} parses as valid Draft 2020-12 JSON Schema")
+    return fails
+
+
+def check_ingest_framework_wired() -> int:
+    _section("ingest framework wired (bin/harness-ingest + pylib/harness/ingest.py)")
+    fails = 0
+    cli = HARNESS_ROOT / "bin" / "harness-ingest"
+    if not cli.is_file():
+        _fail(f"{cli} missing")
+        fails += 1
+    else:
+        _ok(f"{cli} exists")
+    try:
+        importlib.import_module("harness.ingest")
+    except Exception as e:  # ImportError or any error raised at import-time
+        _fail(f"harness.ingest import failed: {e}")
+        fails += 1
+    else:
+        _ok("harness.ingest imports cleanly")
+    return fails
+
+
+def check_high_skill_author_eval_starter_rule() -> int:
+    _section("high-skill-author enforces eval-starter rule")
+    fails = 0
+    agent_py = AGENTS_ROOT / "high-skill-author" / "agent.py"
+    if not agent_py.is_file():
+        _fail(f"{agent_py} missing")
+        return 1
+    try:
+        body = agent_py.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        _fail(f"{agent_py}: read error: {e}")
+        return 1
+    needle = "eval/scenarios.yaml"
+    if needle not in body:
+        _fail(f"{agent_py} does not reference {needle!r} (eval-starter rule not wired)")
+        fails += 1
+    else:
+        _ok(f"{agent_py} references {needle!r}")
+    return fails
+
+
 def run() -> int:
     fails = 0
     fails += check_success_md_not_stub()
     fails += check_success_md_present()
     fails += check_inventory_drift()
+    fails += check_skill_eval_skill_present()
+    fails += check_per_skill_eval_coverage()
+    fails += check_skill_eval_cli_executable()
+    fails += check_hf_eval_manifest_schema()
+    fails += check_ingest_framework_wired()
+    fails += check_high_skill_author_eval_starter_rule()
     sys.stdout.write("\n")
     if fails:
         sys.stdout.write(f"[FAIL] doctor_checks: {fails} failure(s)\n")

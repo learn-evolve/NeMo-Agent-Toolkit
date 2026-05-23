@@ -399,6 +399,59 @@ def lessons_record_from_run(skill: str,
     }
 
 
+# -------------------------------------------------- latest summary lookup -
+
+
+_TS_FMT = "%Y%m%dT%H%M%SZ"
+
+
+def latest_eval_summary(skill: str) -> Optional[dict]:
+    """Return the most recent parsed `summary.json` for `skill`, or None.
+
+    Searches `runs/_skill_eval/<skill>/<ts>/summary.json`, considering only
+    runs whose `<ts>` directory name parses as a UTC timestamp newer than
+    7 days ago. Returns the JSON-decoded dict; on any parse / IO error the
+    individual candidate is skipped so a corrupt run can't shadow a good
+    older one. Never raises.
+    """
+    if not skill:
+        return None
+    skill_dir = runs_root() / skill
+    if not skill_dir.is_dir():
+        return None
+    now = datetime.now(timezone.utc)
+    candidates: list[tuple[datetime, Path]] = []
+    try:
+        entries = list(skill_dir.iterdir())
+    except OSError:
+        return None
+    for child in entries:
+        if not child.is_dir():
+            continue
+        try:
+            ts_dt = datetime.strptime(child.name, _TS_FMT).replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            continue
+        if (now - ts_dt).total_seconds() > 7 * 24 * 3600:
+            continue
+        summary = child / "summary.json"
+        if not summary.is_file():
+            continue
+        candidates.append((ts_dt, summary))
+    if not candidates:
+        return None
+    # Newest first; on parse error, fall through to the next-newest.
+    candidates.sort(key=lambda t: t[0], reverse=True)
+    for _, path in candidates:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return None
+
+
 __all__ = [
     "load_scenarios",
     "load_expectations",
@@ -407,6 +460,7 @@ __all__ = [
     "worst_outcome",
     "aggregate_score",
     "lessons_record_from_run",
+    "latest_eval_summary",
     "runs_root",
     "skill_eval_dir",
 ]

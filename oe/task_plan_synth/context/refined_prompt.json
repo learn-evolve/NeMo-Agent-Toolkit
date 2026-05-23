@@ -1,0 +1,8 @@
+{
+  "raw": "explore the workspace and locate a yellow block on the surface in front of the robot\nSub-goals:\n- sweep the head camera across the work surface\n- report any colored block detections via evt.log\n- if a yellow block is visible, focus the perception target on it\nSuccess criteria:\nobs.vision.eye_left contains at least one fresh detection within 30s; ctl.goal.override published with a yellow-block xyz if found",
+  "refined": "explore the workspace and locate a yellow block on the surface in front of the robot\nSub-goals:\n- sweep the head camera across the work surface\n- report any colored block detections via evt.log\n- if a yellow block is visible, focus the perception target on it\nSuccess criteria:\nobs.vision.eye_left contains at least one fresh detection within 30s; ctl.goal.override published with a yellow-block xyz if found",
+  "subgoals": [],
+  "success": "",
+  "source": "default_refined_fallback",
+  "ts": 1779506047.438951
+}

@@ -490,7 +490,7 @@ _continuous_start_tmux() {
   tmux set-environment -g HARNESS_SKILLS_ROOT "$HARNESS_SKILLS_ROOT" 2>/dev/null || true
   tmux set-environment -g HARNESS_AGENTS_ROOT "$HARNESS_AGENTS_ROOT" 2>/dev/null || true
   tmux set-environment -g INNATE_OS_ROOT "$INNATE_OS_ROOT" 2>/dev/null || true
-  tmux set-environment -g ROS_WS_PATH "$ROS_WS_PATH" 2>/dev/null || true
+  tmux set-environment -g ROS_WS_PATH "${ROS_WS_PATH:-$INNATE_OS_ROOT/ros2_ws}" 2>/dev/null || true
 
   if ! tmux has-session -t "$CODEX_TMUX_SESSION" 2>/dev/null; then
     _codex_agent_up || {
@@ -1055,6 +1055,127 @@ cmd_status() {
   done
 }
 
+# ---- subcommand: boot-ready -----------------------------------------------
+#
+# Blocking readiness gate used by the systemd bringup. Polls every 2s until
+# every required component is healthy or the timeout expires.
+#
+# "Healthy" means:
+#   - redis: `redis-cli ping` succeeds
+#   - each CONTINUOUS_SERVICES daemon (filtered by motion mode): its tracked
+#     pid (pidfile or stack.json) is still alive (kill -0). This is exactly
+#     the liveness check sysmon uses to decide whether to restart a daemon,
+#     so it's the same source of truth.
+#
+# Exits:
+#   0 — all green (bus + every required CONTINUOUS daemon alive)
+#   1 — one or more daemons in PARTIAL state at exit (some never came up;
+#       script returned because the caller explicitly asked once-shot)
+#   2 — TIMEOUT (waited the full --timeout window; not all green)
+
+cmd_boot_ready_usage() {
+  cat >&2 <<'EOF'
+harness boot-ready [--timeout N] [--interval S] [--with-motion] [--once]
+
+  Block until every required component is healthy, or timeout.
+
+  Options:
+    --timeout N      total seconds to wait (default: 120)
+    --interval S     poll interval seconds (default: 2)
+    --with-motion    require motion-capable continuous services too
+                     (default: same set as `harness up` without --with-motion)
+    --once           single non-blocking check; print status and exit
+                     (0 all-green, 1 partial — never 2)
+
+  Exit:
+    0 = all required components healthy
+    1 = partial (some still down) when --once
+    2 = timeout
+EOF
+}
+
+_boot_ready_required_names() {
+  # Use the same filter as `_continuous_names` (respects HARNESS_UP_WITH_MOTION).
+  _continuous_names
+}
+
+_boot_ready_check_redis() {
+  if have redis-cli && redis-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+# Print a one-line status: returns 0 if all green, 1 otherwise. Prints a
+# per-component glyph table to stderr.
+_boot_ready_snapshot() {
+  local quiet="${1:-0}"
+  local all_green=0  # 0 = green, 1 = not yet
+  local name pid alive
+  # ── bus ────────────────────────────────────────────────────────────
+  if _boot_ready_check_redis; then
+    [ "$quiet" = 1 ] || printf '  [%s] %-30s %s\n' "OK" "redis" "ping ok" >&2
+  else
+    [ "$quiet" = 1 ] || printf '  [%s] %-30s %s\n' "..." "redis" "no ping" >&2
+    all_green=1
+  fi
+  # ── continuous daemons ─────────────────────────────────────────────
+  while IFS= read -r name; do
+    if _continuous_is_running "$name"; then
+      pid="$(cat "$(_continuous_pidfile "$name")" 2>/dev/null || true)"
+      [ "$quiet" = 1 ] || printf '  [%s] %-30s pid=%s\n' "OK" "continuous.$name" "${pid:-tmux}" >&2
+    else
+      [ "$quiet" = 1 ] || printf '  [%s] %-30s %s\n' "..." "continuous.$name" "not running" >&2
+      all_green=1
+    fi
+  done < <(_boot_ready_required_names)
+  return $all_green
+}
+
+cmd_boot_ready() {
+  local timeout=120 interval=2 once=0
+  export HARNESS_UP_WITH_MOTION="${HARNESS_UP_WITH_MOTION:-0}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --timeout)  timeout="${2:-120}"; shift 2 ;;
+      --interval) interval="${2:-2}";  shift 2 ;;
+      --with-motion) HARNESS_UP_WITH_MOTION=1; shift ;;
+      --once)     once=1; shift ;;
+      -h|--help)  cmd_boot_ready_usage; return 0 ;;
+      *) err "unknown flag: $1"; cmd_boot_ready_usage; return 2 ;;
+    esac
+  done
+
+  if [ "$once" = 1 ]; then
+    info "boot-ready: one-shot snapshot"
+    if _boot_ready_snapshot 0; then
+      ok "boot-ready: all green"
+      return 0
+    fi
+    warn "boot-ready: partial (some components not up)"
+    return 1
+  fi
+
+  local elapsed=0
+  info "boot-ready: polling every ${interval}s up to ${timeout}s (motion=$HARNESS_UP_WITH_MOTION)"
+  while [ "$elapsed" -lt "$timeout" ]; do
+    # Quiet snapshot during the wait; only print on transitions to avoid
+    # log spam. We re-render the full table on the final tick (success or
+    # timeout) so the operator sees the per-component verdict.
+    if _boot_ready_snapshot 1; then
+      _boot_ready_snapshot 0 || true   # print final all-green table
+      ok "boot-ready: all green after ${elapsed}s"
+      return 0
+    fi
+    sleep "$interval"
+    elapsed=$((elapsed + interval))
+  done
+
+  err "boot-ready: timeout after ${timeout}s — current state:"
+  _boot_ready_snapshot 0 || true
+  return 2
+}
+
 # ---- subcommand: restart --------------------------------------------------
 
 cmd_restart() {
@@ -1179,12 +1300,13 @@ EOF
 main() {
   local cmd="${1:-}"; shift || true
   case "$cmd" in
-    up)      cmd_up      "$@" ;;
-    down)    cmd_down    "$@" ;;
-    status)  cmd_status  "$@" ;;
-    restart) cmd_restart "$@" ;;
-    logs)    cmd_logs    "$@" ;;
-    agents)  cmd_agents  "$@" ;;
+    up)         cmd_up         "$@" ;;
+    down)       cmd_down       "$@" ;;
+    status)     cmd_status     "$@" ;;
+    restart)    cmd_restart    "$@" ;;
+    logs)       cmd_logs       "$@" ;;
+    agents)     cmd_agents     "$@" ;;
+    boot-ready|boot_ready) cmd_boot_ready "$@" ;;
     -h|--help|help|"") usage ;;
     *) err "unknown subcommand: $cmd"; usage; return 2 ;;
   esac

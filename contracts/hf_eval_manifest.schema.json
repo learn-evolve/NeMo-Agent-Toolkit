@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contracts/hf_eval_manifest.schema.json",
+  "title": "HFEvalManifest",
+  "description": "Manifest written into the eval dir before each per-skill eval HF push. One manifest per (skill, ts). The manifest is the dataset-side key for the continual-learning history — `harness doctor` can replay any push by reading the manifest. Authored by harness.hf_eval_push.push_eval_run.",
+  "type": "object",
+  "required": [
+    "skill",
+    "ts_iso",
+    "ts_unix",
+    "harness_head",
+    "skills_head",
+    "prompt_summary",
+    "outcome",
+    "score",
+    "failure_mode",
+    "scenario_count",
+    "bus_msg_count",
+    "frame_count",
+    "rosbag_clips",
+    "lessons_record"
+  ],
+  "properties": {
+    "skill": {
+      "type": "string",
+      "description": "Skill name — must match ~/skills/<skill>/ and the path-in-repo prefix."
+    },
+    "ts_iso": {
+      "type": "string",
+      "description": "ISO-8601 UTC timestamp for this eval run, e.g. 2026-05-23T03:02:26Z.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "ts_unix": {
+      "type": "integer",
+      "description": "Same instant as ts_iso, as epoch seconds (UTC)."
+    },
+    "harness_head": {
+      "type": ["string", "null"],
+      "description": "Short git SHA of $HARNESS_ROOT at push time; null if not a git working copy."
+    },
+    "skills_head": {
+      "type": ["string", "null"],
+      "description": "Short git SHA of $HARNESS_SKILLS_ROOT at push time; null if not a git working copy."
+    },
+    "prompt_summary": {
+      "type": "string",
+      "description": "2-3 sentence prompt-style summary of the eval run. Sourced from the lessons_record summary (preferred) or the first narrative paragraph of report.md."
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["PASS", "DEGRADED", "FAIL"],
+      "description": "Worst-case scenario verdict across this run."
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Aggregate score across scenarios, on the 0-100 scale used by harness.skill_eval.score."
+    },
+    "failure_mode": {
+      "type": ["string", "null"],
+      "description": "Dominant failure-mode tag from the worst scenario, e.g. 'dispatch_nonzero_exit'. null on PASS."
+    },
+    "scenario_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bus_msg_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Lines in bus_capture.jsonl."
+    },
+    "frame_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "JPEG/PNG files under frames/."
+    },
+    "rosbag_clips": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Paths (relative to the dataset entry root, i.e. <skill>/<ts>/) of every rosbag artifact bundled in this push. Empty if no bag was captured or if HARNESS_HF_EVAL_NOBAG=1."
+    },
+    "lessons_record": {
+      "type": "object",
+      "description": "The lessons.jsonl record appended for this run. Matches the record schema in harness.lessons.",
+      "properties": {
+        "trial_id":      { "type": "string" },
+        "ts":            { "type": "string" },
+        "outcome":       { "type": "string" },
+        "failure_mode":  { "type": "string" },
+        "summary":       { "type": "string" },
+        "proposal_kind": { "type": "string" },
+        "proposal_name": { "type": ["string", "null"] },
+        "score":         { "type": ["integer", "null"] },
+        "model":         { "type": "string" }
+      }
+    }
+  },
+  "additionalProperties": false
+}

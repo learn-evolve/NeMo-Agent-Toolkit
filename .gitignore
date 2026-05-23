@@ -1,6 +1,7 @@
 # --- secrets and local config ---
 .env
 .env.local
+/.env
 state/secrets/*
 !state/secrets/.gitkeep
 *.pem
@@ -9,6 +10,9 @@ state/secrets/*
 # --- runtime artifacts ---
 runs/*
 !runs/.gitkeep
+# Per-skill eval + legacy single-skill eval roots — pure runtime
+/runs/_eval/
+/runs/_skill_eval/
 ipc/*/inbox/
 ipc/*/outbox/
 ipc/*/archive/
@@ -60,6 +64,14 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# --- large model + dataset blobs (never committed; pushed via HF/B2) ---
+*.bag
+*.h5
+*.pt
+*.bin
+*.onnx
+*.tar.gz
+
 # --- cross-mounts (symlinks at top level — not data we own) ---
 innate-os
 
@@ -76,8 +88,5 @@ vendor/
 # --- claude code worktrees and sub-agent transcripts ---
 .claude/
 
-
-# Large model blobs (>100MB, GitHub-rejected)
+# --- misc large model blobs (>100MB, GitHub-rejected) ---
 mobileclip*.ts
-*.pt
-*.bin

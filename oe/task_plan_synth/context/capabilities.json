@@ -1,0 +1,569 @@
+[
+  {
+    "kind": "skill",
+    "name": "_skill_eval",
+    "path": "/home/jetson1/skills/_skill_eval",
+    "summary": "---\nname: _skill_eval\ndescription: Base evaluator inherited by every skill. Given a target skill name and a list of scenarios, exercises the skill against the live bus, captures bus traffic + camera frames + evt.log entries + on-disk artifacts, scores against an expectations file, and emits a per-run report.md + summary.json under runs/_skill_eval/<target>/<ts>/. On completion, appends one record to ~/skills/<target>/lessons.jsonl so the mid-corrector and high-skill-author have a fresh per-skill memory entry. Standalone \u2014 no robot required; cleanly reports \"infrastructure prerequisite missing\" when Redis is down.\nmetadata:\n  type: meta_skill\n  tier: low\n  invokes: redis (psubscribe '*' + publish), filesystem (/dev/shm cameras, ~/skills/<target>/evt.log), subprocess (the target skill), harness.lessons.append\n---\n\n# _skill_eval \u2014 the base per-skill evaluator",
+    "entrypoint": "/home/jetson1/skills/_skill_eval/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arg_probe",
+    "path": "/home/jetson1/skills/arg_probe",
+    "summary": "---\nname: arg_probe\ndescription: Minimal test skill that prints the provided target argument to stdout and exits 0.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: subprocess\n---\n\n# arg_probe",
+    "entrypoint": "/home/jetson1/skills/arg_probe/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_goto_preset",
+    "path": "/home/jetson1/skills/arm_goto_preset",
+    "summary": "---\nname: arm_goto_preset\ndescription: Bias the arm_controller's MPPI explorer toward a named joint-space preset for a TTL window. The explorer keeps generating per-rollout Gaussian-noise variants AROUND the preset (it does NOT snap to it), so motion stays smooth and the planner can still deviate when score wins. Use to focus arm exploration on a known healthy posture (e.g. `carry_tucked`, `grasp_approach_C`, `floor_sweep_far`) during a BT step.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis ctl.arm.focus_preset\n---\n\n# arm_goto_preset \u2014 bias the trajectory_explorer toward a named preset",
+    "entrypoint": "/home/jetson1/skills/arm_goto_preset/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_health",
+    "path": "/home/jetson1/skills/arm_health",
+    "summary": "---\nname: arm_health\ndescription: Gate/recover the Maurice arm before continuous MPPI control. Checks ROS nodes, arm joint-state freshness, torque/reboot services, planner status, and performs an optional tiny motion sanity test.\nmetadata:\n  type: robot_healthcheck\n  invokes: ros2 CLI, rclpy, /mars/arm/state, /mars/arm/torque_on, /mars/arm/reboot, /maurice_arm_planner/status\n---\n\n# arm_health",
+    "entrypoint": "/home/jetson1/skills/arm_health/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_move_to_xyz",
+    "path": "/home/jetson1/skills/arm_move_to_xyz",
+    "summary": "---\nname: arm_move_to_xyz\ndescription: Self-contained ROS Cartesian arm move skill. Publishes the target on /ik_delta, waits for /ik_solution from kdl_ik_from_file, dispatches the solved joints through /mars/arm/goto_js_v2, and optionally opens the gripper on arrival. Used by subtree pick_all_yellow_to_crate.json.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/ik_delta, /ik_solution, /mars/arm/state, /mars/arm/torque_on, /mars/arm/goto_js_v2, /mars/arm/reboot), redis ctl.arm.contribute\n---\n\n# arm_move_to_xyz \u2014 Cartesian arm move",
+    "entrypoint": "/home/jetson1/skills/arm_move_to_xyz/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_mux",
+    "path": "/home/jetson1/skills/arm_mux",
+    "summary": "---\nname: arm_mux\ndescription: MPPI cost-composition registry. Long-running daemon that subscribes ctl.arm.contribute, maintains a TTL-expiring (owner, kind) map of arm-cost contributions, and publishes evt.arm.contributions snapshots + change events for dashboards and the future MPPI consumer. Shadow mode in v1 \u2014 pure observer, MPPI still uses its hard-coded cost. See arm_mux/CONTROLLER_INTEGRATION.md for the contract.\ninvokes: redis (ctl.arm.contribute \u2192 evt.arm.contributions, evt.arm.contributions.change, evt.arm.contributions.error, evt.arm.override)\n---\n\n# arm_mux \u2014 MPPI cost-composition registry (shadow mode)\n\nThe actuator-arbitration design in `arm_mux/CONTROLLER_INTEGRATION.md` proposes that\nevery controller wanting to influence the arm publishes a *contribution* with a TTL,",
+    "entrypoint": "/home/jetson1/skills/arm_mux/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "arm_safety_baseline",
+    "path": "/home/jetson1/skills/arm_safety_baseline",
+    "summary": "arm_safety_baseline \u2014 universal pose-envelope + idle-bias contributions.\n\nLong-running daemon. Always-on background companion to arm_mux. Sources the\njoint invariants documented in\n  innate-os/ros2_ws/src/maurice_bot/maurice_arm_planner/maurice_arm_planner/arm_presets.py\nand publishes them on `ctl.arm.contribute` as two low-weight contributions:\n\n  1. `joint_soft_limit` \u2014 penalize rollouts that drift outside the envelope",
+    "entrypoint": "/home/jetson1/skills/arm_safety_baseline/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "bag-recorder",
+    "path": "/home/jetson1/skills/bag-recorder",
+    "summary": "---\nname: bag-recorder\ndescription: Records a ROS2 bag per trial. Starts `ros2 bag record` on ctl.trial.start into the trial dir's `bag/` subdir; SIGINTs the recorder on ctl.trial.stop, waits for the bag to close cleanly (metadata.yaml written), and writes a `bag.READY` marker so episode-close/janitor know the bag is complete. Default topic list covers joint_states, tf, odom, perception, and downsampled images; override via HARNESS_BAG_TOPICS. Skips cleanly with `bag.skipped reason=no_ros2` when ros2 isn't on PATH.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: ros2 bag (subprocess), redis\n---\n\n# bag-recorder \u2014 ROS2 bag per trial",
+    "entrypoint": "/home/jetson1/skills/bag-recorder/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "base_explore",
+    "path": "/home/jetson1/skills/base_explore",
+    "summary": "---\nname: base_explore\ndescription: Long-running rclpy daemon that stays resident but is silent by default. Subscribes /perception/left/detections_3d and Redis ctl.base_explore.set. When leased with {\"mode\":\"search\",\"target\":\"yellow block\",\"timeout_s\":60}, it searches/tracks only matching detections and publishes /cmd_vel only while active. {\"mode\":\"off\"} returns it to silent mode. All angular commands are slew-limited to \u00b10.3 rad/s\u00b2 for smoothness. Heartbeats every 5s, exits cleanly on SIGTERM/SIGINT.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/perception/left/detections_3d, /cmd_vel)\n---\n\n# base_explore \u2014 leased perception-driven base nudger",
+    "entrypoint": "/home/jetson1/skills/base_explore/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "behavior-tree-runner",
+    "path": "/home/jetson1/skills/behavior-tree-runner",
+    "summary": "---\nname: behavior-tree-runner\ndescription: Tick-based behavior tree engine. Loads a JSON tree (validated against contracts/bt.schema.json), ticks it at fixed rate, and reports SUCCESS / FAILURE / TIMEOUT. Composite nodes (sequence/selector/parallel) and decorators (retry/inverter/timeout) compose leaves that can invoke other skills, publish to the bus, or \u2014 in v2 \u2014 fire event-driven LLM decisions.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: (optional) other skills via subprocess, redis for bus_emit/llm leaves\n---\n\n# behavior-tree-runner \u2014 composable behavior trees for skills",
+    "entrypoint": "/home/jetson1/skills/behavior-tree-runner/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "boot_announce",
+    "path": "/home/jetson1/skills/boot_announce",
+    "summary": "---\nname: boot_announce\ndescription: One-shot boot announcement skill. Speaks the verbal --help banner (available voice commands like \"pause\", \"stop\", \"resume\", \"replan\", \"find a yellow block\", etc.) verbatim on /brain/tts. Exits SUCCESS once the banner is spoken (or after a 5s timeout if the TTS publisher never gains a subscriber). Wired as the first leaf in root.json. Idle is now the natural default \u2014 task_filter_node and task_supervisor both default to awaiting input, so this skill no longer needs to seed a synthetic ctl.task.set.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/brain/tts)\n---\n\n# boot_announce \u2014 verbal --help banner on boot",
+    "entrypoint": "/home/jetson1/skills/boot_announce/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "bt-author",
+    "path": "/home/jetson1/skills/bt-author",
+    "summary": "---\nname: bt-author\ndescription: Meta-refine loop for behavior trees. Subscribes to ctl.bt-author.request, receives a tree + a refinement goal (e.g. postmortem proposal), produces a proposed RFC-6902 JSON Patch against the tree. v1 is a stub responder that emits a deterministic no-op patch so the request-reply loop and behavior-tree-runner's apply-patch path can be exercised end-to-end without model calls. v2 wires VLM/LLM through the local shim.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis, jsonschema\n---\n\n# bt-author \u2014 behavior-tree refinement loop",
+    "entrypoint": "/home/jetson1/skills/bt-author/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "bt_refine_bridge",
+    "path": "/home/jetson1/skills/bt_refine_bridge",
+    "summary": "---\nname: bt_refine_bridge\ndescription: Close the test \u2192 trial \u2192 postmortem \u2192 refine loop. Subscribes to evt.postmortem.complete; when a trial finishes with a non-empty proposal.diff in its trial dir, reads the currently-active BT tree, publishes ctl.bt-author.request with the proposal goal, waits for ctl.bt-author.reply, validates the patch, and saves the patched tree under trees/proposed/<tree>.next.json. Never auto-promotes to root.json \u2014 that remains a human decision. Idempotent: re-running on the same trial is a no-op once .refine_bridged exists in the trial dir.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (evt.postmortem.complete, ctl.bt-author.{request,reply}, evt.log), subprocess (harness bt validate)\n---\n\n# bt_refine_bridge \u2014 auto-bridge postmortem \u2192 bt-author",
+    "entrypoint": "/home/jetson1/skills/bt_refine_bridge/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "come_here",
+    "path": "/home/jetson1/skills/come_here",
+    "summary": "---\nname: come_here\ndescription: Operator-summon skill. Triggered by ctl.voice.command action=come_here. Leases base_explore with target=person to drive toward the operator, requests a head tilt on /mars/head/set_position, and speaks a varied greeting on arrival (\"yes?\", \"what's up?\", \"I'm here, what do you need?\"). If no person detection is fresh for >5s, falls back to \"Which way should I turn? I can't see you.\" and pivots in place every 8s asking for verbal direction. Exits SUCCESS once the operator issues their next ctl.voice.task or ctl.voice.command.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (ctl.base_explore.set, ctl.voice.feedback), rclpy (/mars/head/set_position, /brain/tts)\n---\n\n# come_here \u2014 operator summon",
+    "entrypoint": "/home/jetson1/skills/come_here/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "data-harvester",
+    "path": "/home/jetson1/skills/data-harvester",
+    "summary": "---\nname: data-harvester\ndescription: Walks finalized trial dirs (those with .hf_verified) and extracts training samples \u2014 YOLO crops at every obs.vision detection timestamp, grasp samples on successful pick trials. Two modes: `local` scans ~/.learning-harness/runs/; `hf` pulls trial bundles from peer bots' HuggingFace dataset repos. Idempotent via per-trial .harvested marker and a state file. Designed to fire from a BT subtree on a periodic gate (default 15 min) ahead of the janitor's prune phase so images are still on disk.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rosbag2_py (optional), huggingface_hub (optional), opencv (cv2)\n---\n\n# data-harvester \u2014 extract training samples from trial dirs",
+    "entrypoint": "/home/jetson1/skills/data-harvester/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "episode-close",
+    "path": "/home/jetson1/skills/episode-close",
+    "summary": "---\nname: episode-close\ndescription: On ctl.trial.stop, finalize the trial directory and push it to HuggingFace as a dataset commit. Async (thread pool) \u2014 never blocks the bus. HF push is on by default; opt out by setting HARNESS_HF_OFF=1. Waits up to HARNESS_POSTMORTEM_WAIT_S (default 60s) for high-postmortem artifacts (summary.md, proposal.md, proposal.diff) before pushing so the dataset commit includes them; if the wait times out, emits episode.push.skipped reason=postmortem_timeout and leaves the trial dir intact for a later backfill push.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: huggingface_hub\n---\n\n# episode-close \u2014 HF push on trial stop",
+    "entrypoint": "/home/jetson1/skills/episode-close/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "find_target",
+    "path": "/home/jetson1/skills/find_target",
+    "summary": "---\nname: find_target\ndescription: Search policy that finds a named target (e.g. \"yellow block\", \"person\") by escalating through four phases \u2014 sit-and-watch the current view, sweep arm postures via arm_goto_preset, spin the base via base_explore, then a VLM fallback via inspect_scene. Exits SUCCESS with the target's xyz when found, FAILURE on timeout. Composes existing primitives \u2014 does not move the wheels or the arm directly; it leases base_explore and biases the arm explorer instead.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/perception/left/detections_3d), redis (ctl.arm.focus_preset, ctl.base_explore.set, ctl.search.*), subprocess (inspect_scene)\n---\n\n# find_target \u2014 escalating search policy for a named target",
+    "entrypoint": "/home/jetson1/skills/find_target/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "follow_me",
+    "path": "/home/jetson1/skills/follow_me",
+    "summary": "---\nname: follow_me\ndescription: Track-and-follow skill. Triggered by ctl.voice.command action=follow_me. Leases base_explore with target=person and a follow-distance band (0.8m-1.2m). When the operator walks, base creeps to maintain the band; when they stop, base goes idle but stays alert. Narrates surroundings every ~15s via evt.log (narrator turns it into casual J-3SO commentary). Exits SUCCESS when the operator says \"hey bot stop\" / \"stop\" / \"stay\" / new ctl.voice.task, or after FOLLOW_ME_MAX_S hard cap.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (ctl.base_explore.set, evt.log), rclpy (read-only \u2014 uses base_explore for motion)\n---\n\n# follow_me \u2014 track and follow the operator",
+    "entrypoint": "/home/jetson1/skills/follow_me/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "goal_router",
+    "path": "/home/jetson1/skills/goal_router",
+    "summary": "---\nname: goal_router\ndescription: Compatibility-only Redis-to-ROS bridge kept for old manual scripts. The supported harness/robot boundary is the innate-os ROS package brain_harness_bridge, launched by `harness up --with-motion`; it owns ctl.goal.override -> /arm_goal, ctl.task.set -> /task/prompt, /crate_pose, and /arm_goal_override_active.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis, rclpy (/arm_goal)\n---\n\n# goal_router \u2014 legacy Redis \u2192 ROS bridge",
+    "entrypoint": "/home/jetson1/skills/goal_router/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "inspect_scene",
+    "path": "/home/jetson1/skills/inspect_scene",
+    "summary": "---\nname: inspect_scene\ndescription: Independent scene critic for robot task success. Collects ROS/cloud observations, YOLO26 detections, arm/planner state, and asks the brain node for an evidence-based verdict instead of trusting planner narration.\nmetadata:\n  type: robot_inspector\n  invokes: redis obs_bridge cache, rclpy /mars/arm/state, remote VLM, YOLO26 observation channels\n---\n\n# inspect_scene",
+    "entrypoint": "/home/jetson1/skills/inspect_scene/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "launch_arm_stack",
+    "path": "/home/jetson1/skills/launch_arm_stack",
+    "summary": "---\nname: launch_arm_stack\ndescription: Preflight that guarantees the harness-owned maurice_bringup arm stack is running. Checks ros2 node list for arm_controller/sampling_controller, arm_command_mux, seg_localize_track_node, and manipulation_server. If any slot is missing, starts one maurice_bringup.launch.py with with_behavior_server:=true and with_cloud:=false, tees stdout/stderr to ~/.learning-harness/runs/_logs/launch_arm_stack/maurice_bringup.log, and polls until all slots appear or STARTUP_TIMEOUT_S elapses.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: ros2 CLI (subprocess)\n---\n\n# launch_arm_stack \u2014 unified ROS preflight for pick_block / arm_move_to_xyz",
+    "entrypoint": "/home/jetson1/skills/launch_arm_stack/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "log-stream",
+    "path": "/home/jetson1/skills/log-stream",
+    "summary": "---\nname: log-stream\ndescription: The only on-disk logger in the harness. Subscribes to obs.*, act.*, evt.*, ctl.trial.*, ctl.plan.* on the Redis bus and writes the canonical 9-file trial directory (episode.h5 + 8 JSONL sidecars). Opens a trial dir on ctl.trial.start; finalizes on ctl.trial.stop. No skill or agent other than log-stream is allowed to touch the trial directory.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis, h5py\n---\n\n# log-stream \u2014 the only logger",
+    "entrypoint": "/home/jetson1/skills/log-stream/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "look_around_inspector",
+    "path": "/home/jetson1/skills/look_around_inspector",
+    "summary": "---\nname: look_around_inspector\ndescription: Bus-driven bridge between the arm controller's LOOK_AROUND state and the inspect_scene VLM skill. Subscribes to ctl.look_around.inspect, fires inspect_scene with the carried target, captures its rich dictation-style output (description, layout, per-detection tracking hints), pipes the description through narrator (/brain/tts), and lets inspect_scene's own publish hook deliver the chosen detection's xyz on ctl.look_around.target. Idempotent: a re-entrant inspect during a still-running call is debounced (60 s default) so the controller can re-emit safely without spawning duplicate VLM round-trips.\nmetadata:\n  type: harness_skill\n  tier: mid\n  invokes: redis (ctl.look_around.*, evt.scene.*), subprocess (~/skills/inspect_scene/skill.py)\n---\n\n# look_around_inspector \u2014 VLM-in-the-loop scene critic",
+    "entrypoint": "/home/jetson1/skills/look_around_inspector/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "low-executor",
+    "path": "/home/jetson1/skills/low-executor",
+    "summary": "---\nname: low-executor\ndescription: Validates ctl.plan.amend proposals against the PlanAmend JSONSchema in contracts/events.yaml and publishes ctl.plan.applied (accepted) or ctl.plan.rejected (rejected). Pure validation \u2014 no semantic decisions. Also forwards act.cmd to ROS topics when a ROS bridge is configured (today: stubbed, see Phase B).\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis\n---\n\n# low-executor \u2014 schema-validated amend acceptor",
+    "entrypoint": "/home/jetson1/skills/low-executor/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "low-ingest",
+    "path": "/home/jetson1/skills/low-ingest",
+    "summary": "---\nname: low-ingest\ndescription: The 3-tier orchestrator. psubscribe(\"*\") on Redis, classify each message against contracts/routes.yaml, fan it out to the matching skills/agents. Maintains streak counters (failure / plan-rejected) and fires HIGH-tier triggers on threshold. Spawns HIGH agents as subprocesses; runs LOW skills in-thread. The only \"decision logic\" here is data-driven from routes.yaml.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis\n---\n\n# low-ingest \u2014 the orchestrator",
+    "entrypoint": "/home/jetson1/skills/low-ingest/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "narrator",
+    "path": "/home/jetson1/skills/narrator",
+    "summary": "# narrator \u2014 speak harness events via /brain/tts\n\nLong-running. Translates a curated set of redis bus channels into short\nspoken lines on the ROS `/brain/tts` topic so Maurice voices what's\nhappening.\n\n## Inputs\n\n- Redis bus (subscribes): `ctl.task.set`, `ctl.task.complete`,\n  `ctl.trial.{start,stop}`, `evt.task.progress`, `evt.stuck.detected`,",
+    "entrypoint": "/home/jetson1/skills/narrator/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "observe",
+    "path": "/home/jetson1/skills/observe",
+    "summary": "---\nname: observe\ndescription: One-shot read of the latest obs_bridge state from the Redis bus (proprio + cameras + obs.ready) without resetting or modifying anything. Lighter-weight than reset; use when you only need a current sensor frame for a plan step.\nmetadata:\n  type: harness_skill\n  invokes: redis, obs_bridge\n---\n\n# observe \u2014 point-in-time sensor read",
+    "entrypoint": "/home/jetson1/skills/observe/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "online-planner",
+    "path": "/home/jetson1/skills/online-planner",
+    "summary": "---\nname: online-planner\ndescription: Online point-to-point planner \u2014 given the current pose and a goal, computes one step toward the goal and publishes a single Action (or a chunk) on the obs_bridge `act.cmd` channel. Replans every tick from fresh observations instead of committing to a precomputed trajectory.\nmetadata:\n  type: harness_skill\n  invokes: redis, obs_bridge, innate-uninavid (optional)\n---\n\n# online-planner \u2014 point-to-point, replan every tick",
+    "entrypoint": "/home/jetson1/skills/online-planner/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "pick_block",
+    "path": "/home/jetson1/skills/pick_block",
+    "summary": "---\nname: pick_block\ndescription: One-shot block pick/place primitive. Default backend uses Innate ManipulationInterface smooth arm services; legacy planner mode is explicit.\nmetadata:\n  type: robot_primitive\n  invokes: rclpy, /perception/left/detections_3d, tf2, /mars/arm/state, /mars/arm/goto_js_v2, /mars/arm/goto_js_trajectory\n---\n\n# pick_block \u2014 color-flagged closed-loop pick",
+    "entrypoint": "/home/jetson1/skills/pick_block/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "plan_synth",
+    "path": "/home/jetson1/skills/plan_synth",
+    "summary": "---\nname: plan_synth\ndescription: OE seed-2 wrapper. Reads the refined prompt published by prompt_refine on ctl.task.refined, collects a short window of explore telemetry from the bus (obs.proprio + obs.vision.*), drops both into the task_plan_synth OE project's context/ dir, runs `harness oe run task_plan_synth` for a few iterations, then publishes the synthesized plan on ctl.task.plan (and a normalized ctl.task.set so the continuous planner picks it up). Used as the second skill leaf in per_attempt_v2.json.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (subscribe ctl.task.refined + obs.*, publish ctl.task.plan + ctl.task.set), harness oe run, llm-shim\n---\n\n# plan_synth \u2014 explore-telemetry-aware planner",
+    "entrypoint": "/home/jetson1/skills/plan_synth/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "preset_executor",
+    "path": "/home/jetson1/skills/preset_executor",
+    "summary": "---\nname: preset_executor\ndescription: Long-running rclpy daemon that turns named joint-space presets into a stream of skills-owned Cartesian goals on `/arm_goal`. Subscribes to `ctl.arm.focus_preset` on Redis; when a focus is set, runs KDL FK on each of the preset's keypoints and walks through them sequentially \u2014 advancing when the EE is within `pos_tol` of the current keypoint or after a per-keypoint dwell elapses, whichever comes first. Loops the keypoint set for the TTL window. Backend-agnostic \u2014 works with `arm_controller`, `sampling_controller`, or any node that consumes `/arm_goal`. Heartbeats every 5s, SIGTERM-clean.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/mars/arm/state, /arm_goal), redis ctl.arm.focus_preset, KDL FK\n---\n\n# preset_executor \u2014 keypoint walker for joint-space presets",
+    "entrypoint": "/home/jetson1/skills/preset_executor/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "print_target",
+    "path": "/home/jetson1/skills/print_target",
+    "summary": "---\nname: print_target\ndescription: Minimal test skill that prints the provided target argument to stdout and exits 0.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: subprocess\n---\n\n# print_target",
+    "entrypoint": "/home/jetson1/skills/print_target/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "prompt_refine",
+    "path": "/home/jetson1/skills/prompt_refine",
+    "summary": "---\nname: prompt_refine\ndescription: Refines a raw verbal task prompt into a structured BT-planner plan by cloning the task_prompt_refine OE project for one invocation, running `harness oe run` for 2 iterations (LLM shim), and publishing the best_program.md as ctl.task.refined on Redis. Returns the refined goal line on stdout. Implements the \"Prompt refinement via oe-skills\" convention.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (ctl.task.refined publish), harness oe run, llm-shim\n---\n\n# prompt_refine \u2014 verbal prompt to structured plan",
+    "entrypoint": "/home/jetson1/skills/prompt_refine/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "reset",
+    "path": "/home/jetson1/skills/reset",
+    "summary": "---\nname: reset\ndescription: Reset the bot via obs_bridge (publish ctl.reset.request, wait for obs.ready) and capture a single grounding snapshot \u2014 robot proprio, both cameras, obs_bridge channel health, stack status \u2014 to hand off to the next agent. Use when starting a new agent, recovering from an interrupt, or before issuing the first act.cmd.\nmetadata:\n  type: harness_skill\n  invokes: redis, obs_bridge\n---\n\n# reset \u2014 request reset, await ready, snapshot environment",
+    "entrypoint": "/home/jetson1/skills/reset/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "scene_critic",
+    "path": "/home/jetson1/skills/scene_critic",
+    "summary": "---\nname: scene_critic\ndescription: Clinical 5 Hz VLM scene critic for the wrist camera. Subscribes to the raw wrist frame (`/mars/arm/image_raw`), the YOLO-annotated debug frame (`/perception/wrist/debug/image_annotated/compressed`), and the live `/perception/wrist/detections` array. On each tick it snapshots the most recent (raw, annotated, detections) triple, base64-encodes both images, and POSTs them to the local llm-shim (`http://127.0.0.1:11435`) with a strict-JSON system prompt. The VLM returns a structured workspace description \u2014 enumerated objects with color/shape/grid-position from a fixed enum, groupings, gripper visibility, and per-detection YOLO corrections. Output is republished on Redis as `evt.scene.wrist.detailed` (full envelope) and `evt.scene.wrist.corrections` (just the label-correction list). Bypasses the chatty `brain` node entirely \u2014 direct shim call, JSON-only response. Backpressure-safe: never more than one outstanding VLM call (`evt.scene.wrist.skipped reason=in_flight`). Stale images (>1 s) yield `evt.scene.wrist.stale`.\nmetadata:\n  type: perception_critic\n  invokes: rclpy /mars/arm/image_raw + /perception/wrist/debug/image_annotated[/compressed] + /perception/wrist/detections, local llm-shim VLM, redis pub\n---\n\n# scene_critic",
+    "entrypoint": "/home/jetson1/skills/scene_critic/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "stuck_recovery",
+    "path": "/home/jetson1/skills/stuck_recovery",
+    "summary": "---\nname: stuck_recovery\ndescription: Generic \"if motion stalled, back up + reassess + retry\" loop. Wraps any motion-attempt callable with caller-supplied validation, narrates honestly, escalates speed/duration each retry, and returns a structured result. Orchestrator-agnostic \u2014 composes callables only.\nmetadata:\n  type: harness_skill\n  invokes: caller-supplied callables (no new ROS topics or services)\n---\n\n# stuck_recovery \u2014 validated motion loop with backup + retry",
+    "entrypoint": "/home/jetson1/skills/stuck_recovery/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "sysmon",
+    "path": "/home/jetson1/skills/sysmon",
+    "summary": "# sysmon \u2014 continuous all-systems-online watchdog\n\nLoops at CHECK_PERIOD_S (default 15s) and:\n\n1. Discovers every harness-managed continuous service via\n   `~/.learning-harness/state/agents/continuous/*.pid`.\n2. For each, checks the pidfile's PID is alive (`kill -0`).\n3. If dead, runs `harness up <name>` to relaunch. Throttles re-attempt to\n   one per RESTART_COOLDOWN_S (default 60s) per service.\n4. On every cycle, publishes `evt.log` `health.tick` with up/down counts",
+    "entrypoint": "/home/jetson1/skills/sysmon/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "systems_check",
+    "path": "/home/jetson1/skills/systems_check",
+    "summary": "---\nname: systems_check\ndescription: Self-diagnose skill triggered by \"hey bot systems check\" (ctl.voice.command action=systems_check). Runs a parallel sweep across redis, harness continuous services, ROS node liveness, camera feed freshness, arm joint-state freshness, lidar freshness, perception detection freshness, and obs_bridge channel health, then speaks a concise one-paragraph status verdict in J-3SO voice via evt.log (narrator picks it up). Each subsystem check uses inspect_scene's evidence-based pattern: it doesn't trust pidfiles, it samples the actual data stream. Exits SUCCESS regardless of findings \u2014 the verdict is the output. The narrator will report any failures honestly.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (channels.* sampling), filesystem (pidfiles), ros2 node list, llm-shim (optional)\n---\n\n# systems_check \u2014 \"hey bot, are you ok?\"",
+    "entrypoint": "/home/jetson1/skills/systems_check/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "task_supervisor",
+    "path": "/home/jetson1/skills/task_supervisor",
+    "summary": "---\nname: task_supervisor\ndescription: Long-running task state machine. Subscribes /mars/arm/state and /perception/left/detections_3d; publishes evt.task.progress snapshots and ctl.goal.override refocus nudges. Cycles a focus color through yellow\u2192red\u2192blue\u2192green; on attempt timeout it emits evt.attempt.failure (telemetry), not ctl.task.complete. Heartbeats every 5s, exits cleanly on SIGTERM.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis, rclpy (/mars/arm/state, /perception/left/detections_3d)\n---\n\n# task_supervisor \u2014 color-cycling task state machine",
+    "entrypoint": "/home/jetson1/skills/task_supervisor/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm-labeler",
+    "path": "/home/jetson1/skills/vlm-labeler",
+    "summary": "---\nname: vlm-labeler\ndescription: Drains datasets/yolo-queue/ by sending each cropped detection to the configured vision-capable model through the local Anthropic-compatible shim. Returns a 3-7 word class label plus a normalized canonical class id; promotes labeled samples into datasets/yolo-<color>/{images,labels}/train/ in standard YOLO format. Updates data.yaml with the running class taxonomy. Idempotent \u2014 re-running skips already-labeled crops.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: anthropic SDK client via local shim, huggingface_hub (optional, for push)\n---\n\n# vlm-labeler \u2014 local-shim vision pass over the YOLO queue",
+    "entrypoint": "/home/jetson1/skills/vlm-labeler/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm_depth_guide",
+    "path": "/home/jetson1/skills/vlm_depth_guide",
+    "summary": "---\nname: vlm_depth_guide\ndescription: Long-running rclpy + redis service that detects 'stuck' arm states (same closest detection has been closest >5s AND end-effector displacement <1cm over the last 3s) and uses a vision-language model (${HARNESS_REASONING_MODEL} via the local llm-shim at http://127.0.0.1:11435/v1/chat/completions) to propose a small Cartesian correction {dx, dy, dz} in meters, capped at 5cm magnitude. Default-off \u2014 gated by a Redis lease on ctl.vlm_depth_guide.set. Only while leased {\"mode\":\"watch\"} does it run the stuck detector and publish ctl.goal.override (with meta.source=vlm_depth_guide). The lease auto-expires after timeout_s; subscriptions stay up while idle so caches warm. Heartbeats every 5s, SIGTERM-clean.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/mars/arm/state, /perception/left/detections_3d, /mars/main_camera/left/image_rect_color), redis (ctl.vlm_depth_guide.set, ctl.goal.override, obs.proprio, evt.log), http (llm-shim @ 127.0.0.1:11435)\n---\n\n# vlm_depth_guide \u2014 VLM-driven nudge when the arm is stuck",
+    "entrypoint": "/home/jetson1/skills/vlm_depth_guide/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "vlm_detection_critic",
+    "path": "/home/jetson1/skills/vlm_detection_critic",
+    "summary": "---\nname: vlm_detection_critic\ndescription: Continuous VLM validation of YOLO detections across the robot's two perception streams \u2014 `eyes` (the head stereo pair, 3D-fused upstream; the VLM sees BOTH left and right eye images for parallax/occlusion checks) and `wrist` (monocular close-up). Republishes corrected `_vlm` mirror topics at 5 Hz with last-known per-track-id corrections (TTL-gated); a saturated background worker keeps the correction table fresh against the local llm-shim. Advisory in spirit \u2014 consumers opt in by switching to the `_vlm` topics.\nmetadata:\n  type: perception_critic\n  invokes: rclpy /perception/{left,wrist}, /mars/main_camera/{left,right}, /mars/arm/image_raw, local llm-shim VLM\n---\n\n# vlm_detection_critic",
+    "entrypoint": "/home/jetson1/skills/vlm_detection_critic/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "voice_router",
+    "path": "/home/jetson1/skills/voice_router",
+    "summary": "---\nname: voice_router\ndescription: STT \u2192 Redis bridge \u2014 the actual mic loop. Subscribes to the ROS topic /brain/chat_in (populated by MicroInput via OpenAI Realtime API), debounces on the wake word \"hey bot\" / \"ok bot\" / \"maurice\", maps the trailing words to a fixed verb vocabulary (pause/stop/resume/stop_and_replan/replan/status/systems_check/come_here/follow_me/watch_me/demo_done), and publishes ctl.voice.command (verb) or ctl.voice.task (free-form) on Redis. Without this skill, brain_client speaks but never hears \u2014 verb actions only fire via manual redis-cli PUBLISH. With it, the operator's voice closes the per_attempt loop end-to-end.\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: rclpy (/brain/chat_in), redis (ctl.voice.*)\n---\n\n# voice_router \u2014 make the bot listen",
+    "entrypoint": "/home/jetson1/skills/voice_router/skill.py"
+  },
+  {
+    "kind": "skill",
+    "name": "watch_human_demo",
+    "path": "/home/jetson1/skills/watch_human_demo",
+    "summary": "---\nname: watch_human_demo\ndescription: Imitation-learning entry point. Operator says \"hey bot watch me\", demonstrates a task in the environment, says \"hey bot I'm done\". watch_human_demo records every perception stream during the demo window (cam frames, YOLO/VLM detections per camera, lidar scans, operator voice narration, proprio), sends the bundle to the local llm-shim VLM for a structured task description, dynamically scaffolds an OpenEvolve project under oe/demo_<id>/, runs N OE iterations to refine the plan, then publishes the resolved plan as ctl.voice.task so the per_attempt loop executes it. While executing, subscribes to ctl.demo.feedback for operator over-talk and queues each interjection as additional context for the next OE iteration. Narrates every phase transition via evt.demo.phase (narrator turns those into J-3SO commentary).\nmetadata:\n  type: harness_skill\n  tier: low\n  invokes: redis (multi-channel sub/pub), filesystem (runs/demos/<id>/), llm-shim (http://127.0.0.1:11435), harness oe run\n---\n\n# watch_human_demo \u2014 learn from a human demonstration",
+    "entrypoint": "/home/jetson1/skills/watch_human_demo/skill.py"
+  },
+  {
+    "kind": "agent",
+    "name": "high-planner",
+    "path": "/home/jetson1/agents/high-planner",
+    "summary": "---\nname: high-planner\ndescription: Local-shim long-horizon planner. Subscribes to ctl.agent.high-planner.invoke; on each invocation streams a sequence of TrialSpecs via the emit_trial tool, persists them to runs/plans/<exp>.json, and publishes each one as ctl.plan.current. Triggered by experiment start (no plan file), 3 consecutive ctl.plan.rejected events, or manual harness learn replan.\nmetadata:\n  type: harness_agent\n  tier: high\n  invokes: redis, anthropic SDK client via local shim\n---\n\n# high-planner \u2014 local-shim long-horizon planner",
+    "entrypoint": "/home/jetson1/agents/high-planner/agent.py"
+  },
+  {
+    "kind": "agent",
+    "name": "high-postmortem",
+    "path": "/home/jetson1/agents/high-postmortem",
+    "summary": "---\nname: high-postmortem\ndescription: Local-shim LLM post-mortem analyst. On every ctl.trial.stop, reads the trial directory (trial.json + sidecars), streams a model call with three tools (summarize, propose, diff), and writes summary.md / proposal.md / proposal.diff into the trial dir so episode-close can include them in the HF push.\nmetadata:\n  type: harness_agent\n  tier: high\n  invokes: redis, anthropic SDK client via local shim\n---\n\n# high-postmortem \u2014 local-shim success/fail analyst",
+    "entrypoint": "/home/jetson1/agents/high-postmortem/agent.py"
+  },
+  {
+    "kind": "agent",
+    "name": "high-skill-author",
+    "path": "/home/jetson1/agents/high-skill-author",
+    "summary": "---\nname: high-skill-author\ndescription: Local-shim skill-author. Triggered when evt.attempt.failure fires 5\u00d7 in a row on the same skill (or by ad-hoc invokes). Reads the failing skill dir + recent trial logs, parses the full inventory of available skills+agents, and produces EITHER a proposed BT subtree composing existing skills OR a brand-new skill file. Phase B live \u2014 real model calls + file writes.\nmetadata:\n  type: harness_agent\n  tier: high\n  invokes: redis, local llm-shim\n---\n\n# high-skill-author \u2014 Phase B live",
+    "entrypoint": "/home/jetson1/agents/high-skill-author/agent.py"
+  },
+  {
+    "kind": "agent",
+    "name": "mid-corrector",
+    "path": "/home/jetson1/agents/mid-corrector",
+    "summary": "---\nname: mid-corrector\ndescription: Local-shim configured model loop that watches obs.proprio, ctl.trial.result, and the rolling evt.log buffer; at ~2 Hz proposes a PlanAmend on ctl.plan.amend when adjustments are warranted. Forces tool use for structured output (propose_amend or skip_tick); streams reasoning chunks to evt.annotate. Worker thread per tick; in-flight calls cancel when newer ticks land. Never blocks the LOW tier. Gated by trial-active state \u2014 buffer keeps filling regardless, but the model call only fires between ctl.trial.start and ctl.trial.stop / ctl.trial.result so it doesn't emit amend proposals when no trial is running.\nmetadata:\n  type: harness_agent\n  tier: mid\n  invokes: redis, anthropic SDK client via local shim\n---\n\n# mid-corrector \u2014 local-shim correction loop",
+    "entrypoint": "/home/jetson1/agents/mid-corrector/agent.py"
+  },
+  {
+    "kind": "agent",
+    "name": "mid-skill-tester",
+    "path": "/home/jetson1/agents/mid-skill-tester",
+    "summary": "---\nname: mid-skill-tester\ndescription: Mid-tier trial executor. Reads a PlanResponse or legacy TrialSpec array, publishes ctl.trial.start / ctl.trial.go / ctl.trial.stop per trial, runs each skill_chain step as a local skill subprocess, and publishes ctl.trial.result with per-step stats. Serve mode observes trial results for later amendment policy.\nmetadata:\n  type: harness_agent\n  tier: mid\n  invokes: redis\n---\n\n# mid-skill-tester \u2014 trial executor",
+    "entrypoint": "/home/jetson1/agents/mid-skill-tester/agent.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "arm_circle_motion",
+    "path": "/home/jetson1/innate-os/skills/arm_circle_motion.py",
+    "summary": "Arm Circle Motion Skill - Move arm in a circular pattern.",
+    "entrypoint": "/home/jetson1/innate-os/skills/arm_circle_motion.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "arm_move_to_xyz",
+    "path": "/home/jetson1/innate-os/skills/arm_move_to_xyz.py",
+    "summary": "Arm Move To XYZ Skill - Move arm to a Cartesian position using IK.",
+    "entrypoint": "/home/jetson1/innate-os/skills/arm_move_to_xyz.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "arm_utils",
+    "path": "/home/jetson1/innate-os/skills/arm_utils.py",
+    "summary": "Arm Utils Skill - Torque on, torque off, or reboot the arm servos.",
+    "entrypoint": "/home/jetson1/innate-os/skills/arm_utils.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "arm_zero_position",
+    "path": "/home/jetson1/innate-os/skills/arm_zero_position.py",
+    "summary": "Arm Zero Position Skill - Move arm to all-zeros joint position.",
+    "entrypoint": "/home/jetson1/innate-os/skills/arm_zero_position.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "audio_listener",
+    "path": "/home/jetson1/innate-os/skills/audio_listener.py",
+    "summary": "audio_listener \u2014 capture a short audio window and report tonal content.\n\nUsed to confirm a xylophone strike actually produced a note (and roughly\nwhich one). Uses sounddevice on the Arducam USB mic (card 0 / hw:0,0).\n\nPublic API:\n\n    L = AudioListener(samplerate=16000, device=0, channels=1)",
+    "entrypoint": "/home/jetson1/innate-os/skills/audio_listener.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "detect_opponent_move",
+    "path": "/home/jetson1/innate-os/skills/detect_opponent_move.py",
+    "summary": "Skill that detects the opponent's last chess move by comparing the known\nboard state (FEN) against what the cameras currently see.\n\nUses two images (main camera wide view + wrist camera overhead close-up)\nand asks Gemini to identify which legal move was played.  The board state\nis persisted in ~/chess_game_state.json.",
+    "entrypoint": "/home/jetson1/innate-os/skills/detect_opponent_move.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "head_emotion",
+    "path": "/home/jetson1/innate-os/skills/head_emotion.py",
+    "summary": "Head Emotion Skill - Express emotions through vertical head (tilt) movements.",
+    "entrypoint": "/home/jetson1/innate-os/skills/head_emotion.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "human_supervisor",
+    "path": "/home/jetson1/innate-os/skills/human_supervisor.py",
+    "summary": "human_supervisor \u2014 listen to the user's voice in parallel with another skill.\n\nThe user said: \"I want a skill that runs in parallel with the xylophone and\nlistens to me \u2014 like 'did I hit it?' 'left a bit' 'no try again' \u2014 and\nmakes slight adjustments.\"\n\nThis sub-skill:\n  1. Activates the brain's input_manager mic device (OpenAI Realtime \u2192",
+    "entrypoint": "/home/jetson1/innate-os/skills/human_supervisor.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "look_around",
+    "path": "/home/jetson1/innate-os/skills/look_around.py",
+    "summary": "look_around \u2014 default exploration sub-skill used when \"we can't see anything\".\n\nThree modes. Each yields the detector's result (truthy = found, falsy = keep\nlooking) and stops early on the first find.\n\n    look_around_base(orch, narration, detect)        # spin in place\n    look_around_arm(orch, narration, detect)         # sweep wrist-camera\n    look_around_both(orch, narration, detect)        # arm sweep at each pose",
+    "entrypoint": "/home/jetson1/innate-os/skills/look_around.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "narration",
+    "path": "/home/jetson1/innate-os/skills/narration.py",
+    "summary": "Narration \u2014 streams what a skill / orchestrator is actually doing so that\nwhat Maurice SAYS reflects what HAPPENED, not what was intended.\n\nThree sinks per event:\n\n1. JSON event on /skill_narration (any agent / dashboard / logger subscribes)\n2. Append to a failure log file (jsonl) when kind==\"fail\" (postmortems)\n3. Spoken line on /brain/tts \u2014 derived from VALIDATION METRICS, not intent",
+    "entrypoint": "/home/jetson1/innate-os/skills/narration.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "navigate_to_position",
+    "path": "/home/jetson1/innate-os/skills/navigate_to_position.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/navigate_to_position.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "navigate_to_position_sim",
+    "path": "/home/jetson1/innate-os/skills/navigate_to_position_sim.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/navigate_to_position_sim.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "navigate_with_vision",
+    "path": "/home/jetson1/innate-os/skills/navigate_with_vision.py",
+    "summary": "Navigate With Vision Skill \u2014 sends a natural-language navigation instruction\nto the UniNavid cloud service and follows the returned action commands until\nthe goal is reached (or canceled).\n\nUses the ``navigate_instruction`` ROS 2 action server exposed by the\n``innate_uninavid`` node.",
+    "entrypoint": "/home/jetson1/innate-os/skills/navigate_with_vision.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "pick_up_piece_simple",
+    "path": "/home/jetson1/innate-os/skills/pick_up_piece_simple.py",
+    "summary": "Pick Up Piece Simple Skill - Pick up and place chess pieces using only\ncalibration data and arm orientation, without Gemini vision or base driving.\n\nOrientation strategy by rank/column:\n  Ranks 4-6:  pitch=1.57 (straight down), yaw=0\n  Ranks 7-8:  pitch=1.09 (tilted, 1.57-0.48), yaw=0\n  Ranks 1-3, cols A-D:  pitch=1.57, yaw=-1.57 (rotated left)\n  Ranks 1-3, cols E-H:  pitch=1.57, yaw=+1.57 (rotated right)",
+    "entrypoint": "/home/jetson1/innate-os/skills/pick_up_piece_simple.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "recalibrate_manual",
+    "path": "/home/jetson1/innate-os/skills/recalibrate_manual.py",
+    "summary": "Recalibrate Manual Skill - Human positions the arm above a top corner square\n(A8 or H8), records the position, and recomputes the full board calibration\nusing square geometry with the other top corner held fixed.",
+    "entrypoint": "/home/jetson1/innate-os/skills/recalibrate_manual.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "record_position",
+    "path": "/home/jetson1/innate-os/skills/record_position.py",
+    "summary": "Record Position Skill - Record current arm FK position, save to file, and send as feedback.",
+    "entrypoint": "/home/jetson1/innate-os/skills/record_position.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "reset_chess_game",
+    "path": "/home/jetson1/innate-os/skills/reset_chess_game.py",
+    "summary": "Reset Chess Game Skill - Resets the board state to the starting position.",
+    "entrypoint": "/home/jetson1/innate-os/skills/reset_chess_game.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "retrieve_emails",
+    "path": "/home/jetson1/innate-os/skills/retrieve_emails.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/retrieve_emails.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "retrieve_emails_template",
+    "path": "/home/jetson1/innate-os/skills/retrieve_emails_template.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/retrieve_emails_template.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "scan_for_objects",
+    "path": "/home/jetson1/innate-os/skills/scan_for_objects.py",
+    "summary": "Skill that rotates the robot 360 degrees while scanning for objects using Gemini.",
+    "entrypoint": "/home/jetson1/innate-os/skills/scan_for_objects.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "send_email",
+    "path": "/home/jetson1/innate-os/skills/send_email.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/send_email.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "send_picture_via_email",
+    "path": "/home/jetson1/innate-os/skills/send_picture_via_email.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/skills/send_picture_via_email.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "system_check",
+    "path": "/home/jetson1/innate-os/skills/system_check.py",
+    "summary": "system_check \u2014 preflight that any orchestrator should run before acting.\n\nWhat it checks (each is a dict {name, ok, level, detail}):\n  ROS / sensors   : main + arm cameras fresh, depth, camera_info, arm state, odom\n  Action + brain  : /execute_skill reachable, input_manager service alive,\n                    /brain/tts has a subscriber, /brain/chat_in is being published-to\n  Audio           : speaker Master volume readable; mic device free vs held\n  Liveness        : arm joints plausible (no NaN, gripper present); a tiny base",
+    "entrypoint": "/home/jetson1/innate-os/skills/system_check.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "update_chess_state",
+    "path": "/home/jetson1/innate-os/skills/update_chess_state.py",
+    "summary": "Update Chess State Skill - Validates and applies a UCI move to the persisted\nboard state in ~/chess_game_state.json.\n\nCalled by the agent after every move (robot's own move or detected opponent move).",
+    "entrypoint": "/home/jetson1/innate-os/skills/update_chess_state.py"
+  },
+  {
+    "kind": "innate-skill",
+    "name": "xylophone_orchestrator",
+    "path": "/home/jetson1/innate-os/skills/xylophone_orchestrator.py",
+    "summary": "Closed-loop xylophone finder + player.\n\nRuns 10 skill steps in sequence, each verifies its outcome from camera/arm\nfeedback before continuing. On miss, the step retries with a corrected\nparameter (re-localise key, re-aim base, re-strike). The four building-block\nskills the user named are dispatched through the /execute_skill action server;\nthe verification + correction steps run locally so we can read the camera\nbetween each call.",
+    "entrypoint": "/home/jetson1/innate-os/skills/xylophone_orchestrator.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "basic_agent",
+    "path": "/home/jetson1/innate-os/agents/basic_agent.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/basic_agent.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "board_calibration_agent",
+    "path": "/home/jetson1/innate-os/agents/board_calibration_agent.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/board_calibration_agent.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "chess_agent",
+    "path": "/home/jetson1/innate-os/agents/chess_agent.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/chess_agent.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "demo_agent",
+    "path": "/home/jetson1/innate-os/agents/demo_agent.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/demo_agent.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "herzog_directive",
+    "path": "/home/jetson1/innate-os/agents/herzog_directive.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/herzog_directive.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "j3so_directive",
+    "path": "/home/jetson1/innate-os/agents/j3so_directive.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/j3so_directive.py"
+  },
+  {
+    "kind": "innate-agent",
+    "name": "security_guard_agent",
+    "path": "/home/jetson1/innate-os/agents/security_guard_agent.py",
+    "summary": "",
+    "entrypoint": "/home/jetson1/innate-os/agents/security_guard_agent.py"
+  }
+]

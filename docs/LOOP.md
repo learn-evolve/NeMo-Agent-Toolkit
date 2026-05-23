@@ -31,6 +31,24 @@ ctl.trial.result
 The exact subset depends on the tree and services running. Trial artifacts
 land under `runs/`.
 
+## Per-Skill Eval Cycle
+
+Running parallel to the trial loop, each skill carries its own evaluator:
+
+```text
+~/skills/<name>/eval/{scenarios,expected}.yaml
+  -> harness skill-eval run <name>           (driven by _skill_eval)
+  -> runs/_skill_eval/<name>/<ts>/report.md + frames/
+  -> append one record to ~/skills/<name>/lessons.jsonl
+  -> (if HARNESS_HF_OFF=0) hf_eval_push -> HF manifest keyed by ISO datetime
+  -> harness ingest bundle <name>             (report + lessons + skill source)
+  -> Codex/Claude reads bundle -> suggested patch (lands in proposed/)
+```
+
+The mid-corrector reads `lessons.jsonl` on each tick, so the trial loop and
+the eval loop converge on the same per-skill memory. `high-skill-author`
+refuses to land any new skill without an `eval/` starter; see `AGENTS.md`.
+
 ## Behavior-Tree Refinement
 
 The BT refinement path is:

@@ -46,6 +46,34 @@ talk over the Redis bus. The full event taxonomy is in
 
 ---
 
+## Continual learning — the per-skill loop
+
+Every skill carries its own evaluation runs: `eval/scenarios.yaml` +
+`eval/expected.yaml` describe inputs and expected bus traces, the base
+`_skill_eval` skill drives them, and each run writes `report.md` plus
+frames into `runs/_skill_eval/<skill>/<ts>/`. Reports feed back into
+Codex/Claude via `harness ingest`, which bundles the report + recent
+lessons + skill source into one LLM-readable blob. Lessons accumulate
+per-skill in `~/skills/<name>/lessons.jsonl` across trials, so neither
+the mid-corrector nor the next eval run starts cold.
+
+```
+trial ─► high-postmortem ─► lessons.jsonl ─► mid-corrector tick reads back
+                                  ▲
+                                  │
+skill-eval ─► report.md ─► harness ingest ─► Codex/Claude ─► suggested patch
+```
+
+Three commands worth memorizing:
+
+```sh
+harness skill-eval run <skill>        # one skill, one scenario set
+harness skill-eval all                # every skill with an eval/ dir
+harness ingest bundle <skill>         # LLM-ready bundle (report + lessons + source)
+```
+
+---
+
 ## File tree — every file, justified
 
 > Generated 2026-05-23. `vendor/`, `.venv/`, `.git/` and runtime
@@ -71,6 +99,8 @@ talk over the Redis bus. The full event taxonomy is in
 │   ├── llm-shim                     ← local model-backed OpenAI/Anthropic-compatible HTTP shim (no provider keys needed on-device)
 │   ├── codex-shim                   ← compatibility alias for llm-shim
 │   ├── test-cycle                   ← smoke-test every skill + agent (docstring markers, import, --help, optional redis-serve)
+│   ├── harness-skill-eval           ← driver for `harness skill-eval`; runs per-skill eval/ scenarios → report.md + frames
+│   ├── harness-ingest               ← driver for `harness ingest`; bundles report + lessons + skill source for Codex/Claude
 │   └── hf_push.py                   ← push a finalized trial dir to HuggingFace; called by episode-close
 │
 ├── cmd/                             ← bash subcommand dispatchers (thin shims; logic lives in skills/agents/pylib)
@@ -83,6 +113,8 @@ talk over the Redis bus. The full event taxonomy is in
 │   │   ├── bt.sh                    ← `harness bt validate|run|apply-patch|respond` — BT engine façade
 │   │   ├── episode.sh               ← `harness episode close <trial-dir>` — finalize + HF push
 │   │   ├── eval.sh                  ← `harness eval e2e|report|list` — VLM-readable end-to-end eval
+│   │   ├── skill_eval.sh            ← `harness skill-eval run|all|list` — per-skill eval driver (delegates to _skill_eval)
+│   │   ├── ingest.sh                ← `harness ingest bundle|list` — LLM-ingestion bundler for Codex/Claude
 │   │   ├── evaluate.sh              ← `harness evaluate capture|finalize` — stage evaluator
 │   │   ├── exp.sh                   ← `harness exp plan|run|consolidate|eval` — experiment lifecycle
 │   │   ├── hf.sh                    ← `harness hf trial|skill|experiment|messages` — unified HF push
@@ -122,6 +154,9 @@ talk over the Redis bus. The full event taxonomy is in
 │   ├── inventory.py                 ← backend for `harness inventory`; parses SKILL.md/AGENT.md frontmatter
 │   ├── doctor_checks.py             ← backend for `harness doctor`; STUB-detection, missing-SUCCESS.md, inventory drift
 │   ├── lessons.py                   ← cross-trial memory ledger: append / recent / recurring_failure_mode (per skill)
+│   ├── skill_eval.py                ← backend for `harness skill-eval`; loads eval/scenarios.yaml, runs base evaluator, writes report.md
+│   ├── ingest.py                    ← backend for `harness ingest`; assembles report + lessons + skill source into one LLM-ready bundle
+│   ├── hf_eval_push.py              ← push runs/_skill_eval/<skill>/<ts>/ to HF (manifest keyed by ISO datetime)
 │   ├── stage_evaluator.py           ← backend for `harness evaluate`; per-stage trial scoring
 │   ├── trial_index.py               ← index of finalized trials consumed by HF push
 │   └── verify.py                    ← post-trial verification utilities
@@ -138,6 +173,7 @@ talk over the Redis bus. The full event taxonomy is in
 │   ├── plan_request.schema.json     ← schema for planner input
 │   ├── plan_response.schema.json    ← schema for planner output
 │   ├── skill_version.schema.json    ← schema for ~/skills/<name>/versions/v<NNN>/manifest
+│   ├── hf_eval_manifest.schema.json ← schema for HF eval-push manifests (ISO datetime key + skill + scores)
 │   └── eval-scenarios/
 │       └── smoke.yaml               ← reference scenario consumed by `harness eval e2e smoke`
 │
@@ -212,10 +248,12 @@ talk over the Redis bus. The full event taxonomy is in
 Skills and agents live OUTSIDE this tree:
 
 ```
-~/skills/<name>/   SKILL.md + skill.py + SUCCESS.md + success/ + failure/ + versions/v<NNN>/
-~/agents/<name>/   AGENT.md + agent.py + prompts/ + tools/ + success/ + failure/
-~/skills.peer/     read-only clone of peer bot's skills
-~/agents.peer/     read-only clone of peer bot's agents
+~/skills/<name>/      SKILL.md + skill.py + SUCCESS.md + success/ + failure/ + versions/v<NNN>/
+                      + eval/{scenarios,expected}.yaml + lessons.jsonl (cross-trial memory)
+~/skills/_skill_eval/  canonical base evaluator — drives every skill's eval/ scenarios
+~/agents/<name>/      AGENT.md + agent.py + prompts/ + tools/ + success/ + failure/
+~/skills.peer/        read-only clone of peer bot's skills
+~/agents.peer/        read-only clone of peer bot's agents
 ```
 
 Bot identity comes from `HARNESS_BOT_COLOR` (default `marswhite`).

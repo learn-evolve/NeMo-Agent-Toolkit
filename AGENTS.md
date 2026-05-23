@@ -70,5 +70,27 @@ there must be no `~/.learning-harness/innate-os` symlink or directory.
    mounted into this tree. Local edits to either will be lost or will leak
    into the wrong repo.
 
+## Per-skill eval framework
+
+1. **Every new skill MUST ship `eval/scenarios.yaml` + `eval/expected.yaml`.**
+   `high-skill-author` enforces this — a skill landed without an eval starter
+   fails the inventory gate and will be rejected by `harness doctor`.
+
+2. **`~/skills/_skill_eval` is the canonical evaluator.** Per-skill `eval.py`
+   overrides are RARE. Do not write one unless the scenario truly cannot be
+   expressed as a `scenarios.yaml` + `expected.yaml` pair (e.g. it needs
+   hardware-conditional branching or custom frame scoring). See
+   `docs/RECOMMENDATIONS.md` for the decision rule.
+
+3. **Every eval run appends one record to `~/skills/<name>/lessons.jsonl`** —
+   pass/fail, scenario id, and the diff between expected and observed bus
+   trace. The mid-corrector reads `lessons.jsonl` on each tick.
+
+4. **If `HARNESS_HF_OFF=0`, the run also pushes to HuggingFace** with a
+   manifest keyed by ISO datetime (see
+   `contracts/hf_eval_manifest.schema.json`). Set `HARNESS_HF_OFF=1` to skip
+   the push (default off-device; on by default on the Jetson).
+
 See `README.md` for the layout overview, `docs/INTERFACING.md` for the
-bus/contract surface, and `docs/RECOMMENDATIONS.md` for design notes.
+bus/contract surface, `docs/LOOP.md` for how the eval cycle fits the larger
+loop, and `docs/RECOMMENDATIONS.md` for design notes.
